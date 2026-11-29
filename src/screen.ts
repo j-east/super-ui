@@ -17,6 +17,8 @@ export interface Dialog {
   options: DialogOption[];
   multi: boolean;
   sig: string;                              // identifies this exact dialog state (stale clicks are ignored)
+  note?: string;                            // a line from the app, shown with the question
+  arrows?: boolean;                         // pick rows with the arrow keys, never a digit (Antigravity)
 }
 
 const OPTION_1 = /^\s*❯\s*1\.\s+(\S.*)$/; // highlighted first option
@@ -118,8 +120,12 @@ export class Screen {
    *   ─────────────── (rule)
    *     5. Chat about this
    *   Enter to select · … · Esc to cancel
+   * `agy`: the Antigravity CLI is running instead. Its dialogs have the same shape with ">" for the
+   * cursor, sometimes no rule above, and always a "↑/↓ Navigate" line below; that line is required,
+   * because ">" also starts the echo of your own message, with the reply indented under it.
    */
-  dialog(): Dialog | null {
+  dialog(agy = false): Dialog | null {
+    const C = agy ? '>' : '❯';
     const b = this.term.buffer.active;
     const lines: string[] = [];
     for (let y = 0; y < this.term.rows; y++) lines.push((b.getLine(b.baseY + y)?.translateToString(true) ?? '').replace(/\s+$/, ''));
@@ -127,15 +133,18 @@ export class Screen {
     while (last >= 0 && !lines[last]!.trim()) last--;
     // The cursor row: "❯ 1. Yes" or "❯ Yes, I trust this folder" (but not the input box's bare "❯").
     let cur = -1;
-    for (let i = last; i >= Math.max(0, last - 45); i--) if (/^\s*❯\s+\S/.test(lines[i]!)) { cur = i; break; }
+    for (let i = last; i >= Math.max(0, last - 45); i--) if (new RegExp(`^\\s*${C}\\s+\\S`).test(lines[i]!)) { cur = i; break; }
     if (cur < 0) return null;
-    const indent = lines[cur]!.indexOf('❯');
-    const numbered = /^\s*❯\s+\d+\.\s/.test(lines[cur]!);
+    const indent = lines[cur]!.indexOf(C);
+    const numbered = new RegExp(`^\\s*${C}\\s+\\d+\\.\\s`).test(lines[cur]!);
+    const numberedRow = new RegExp(`^(${C} | {2})(\\d+)\\.\\s+(?:\\[(.)\\]\\s+)?(\\S.*)$`);
+    const plainRow = new RegExp(`^(${C} | {2})()()(\\S.*)$`);
     const optAt = (i: number): RegExpMatchArray | null => {
       const l = lines[i] ?? '';
       if (l.search(/\S/) < indent) return null;
+      if (agy && /↑\/↓ Navigate/.test(l)) return null; // the key hints under the options
       const body = l.slice(indent);
-      return numbered ? body.match(/^(❯ | {2})(\d+)\.\s+(?:\[(.)\]\s+)?(\S.*)$/) : body.match(/^(❯ | {2})()()(\S.*)$/);
+      return body.match(numbered ? numberedRow : plainRow);
     };
     // Top of the option block: walk up over options and their (deeper-indented) description lines.
     let first = cur;
@@ -149,7 +158,8 @@ export class Screen {
     // (e.g. a numbered draft in the input box, which sits right under the box's border).
     let top = -1;
     for (let i = first - 1; i >= Math.max(0, first - 60); i--) if (RULE.test(lines[i]!)) { top = i; break; }
-    if (top < 0) return null;
+    if (top < 0 && agy) top = Math.max(-1, first - 16); // its trust question fills a cleared screen, with no rule
+    else if (top < 0) return null;
     const head = lines.slice(top + 1, first).map((l) => l.replace(/^ /, ''));
     const steps: Dialog['steps'] = [];
     const tabs = head.findIndex((l) => /^\s*←.*→\s*$/.test(l));
@@ -169,31 +179,32 @@ export class Screen {
       const m = optAt(i);
       if (m) {
         if (m[3] !== undefined && m[3] !== '') multi = true;
-        options.push({ n: m[2] ? Number(m[2]) : null, label: m[4]!.trim(), desc: '', current: m[1] === '❯ ',
+        options.push({ n: m[2] ? Number(m[2]) : null, label: m[4]!.trim(), desc: '', current: m[1] === `${C} `,
           checked: m[3] !== undefined && m[3] !== '' ? m[3] !== ' ' : null });
         end = i;
       } else if (RULE.test(l)) {
         if (!optAt(i + 1)) break; // the rule before "5. Chat about this" continues; any other ends the dialog
       } else if (!l.trim()) {
         if (!optAt(i + 1) && !(lines[i + 1] ?? '').trim()) break;
-      } else if (/Esc to cancel|Enter to (select|confirm)/.test(l)) break;
+      } else if (/Esc to cancel|Enter to (select|confirm)|↑\/↓ Navigate/.test(l)) break;
       else if (multi && l.trim() === 'Submit') { options.push({ n: null, label: 'Submit', desc: '', current: false, checked: null }); end = i; }
       else if (options.length && l.search(/\S/) > indent + 2) { const o = options[options.length - 1]!; o.desc = o.desc ? `${o.desc} ${l.trim()}` : l.trim(); end = i; }
       else break;
     }
     if (options.length < 2 || !options.some((o) => o.current)) return null;
     // Claude Code's own input box below means this isn't a live dialog (a queued "❯ 1. …" message).
-    if (lines.slice(end + 1, last + 1).some((l) => /^\s*❯(\s|$)/.test(l))) return null;
+    if (lines.slice(end + 1, last + 1).some((l) => new RegExp(`^\\s*${C}(\\s|$)`).test(l))) return null;
+    if (agy && !lines.slice(end + 1, last + 1).some((l) => /↑\/↓ Navigate/.test(l))) return null;
     const text = head.join('\n');
     const sig = JSON.stringify([text, steps, options.map((o) => [o.n, o.label, o.checked, o.current])]);
-    return { steps, text, options, multi, sig };
+    return { steps, text, options, multi, sig, ...(agy ? { arrows: true } : {}) };
   }
 
   /** Keys that pick row `index` of the dialog: its digit, or arrows from the cursor plus Enter. */
   static keysFor(d: Dialog, index: number): string | null {
     const o = d.options[index];
     if (!o) return null;
-    if (o.n !== null && o.n < 10) return String(o.n);
+    if (!d.arrows && o.n !== null && o.n < 10) return String(o.n);
     const from = d.options.findIndex((x) => x.current);
     const delta = index - from;
     return (delta >= 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(delta)) + '\r';

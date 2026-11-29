@@ -44,7 +44,7 @@ export class Pane {
     this.dividerEl = q('.divider');
     this.statusEl = q('.status'); this.dotEl = q('.dot'); this.whereEl = q('.where');
     this.headLabel = q('.ph-label'); this.headSum = q('.ph-sum');
-    this.lunaticBtn = q('.lunatic'); this.launcherEl = q('.launcher'); this.cwdEl = q('.cwd');
+    this.lunaticBtn = q('.lunatic'); this.launchBtn = q('[data-act="new"]'); this.launcherEl = q('.launcher'); this.cwdEl = q('.cwd');
 
     // Clicking anywhere in a pane makes it the one the tab bar and keyboard act on.
     this.el.addEventListener('pointerdown', () => onFocus(this), true);
@@ -128,7 +128,7 @@ export class Pane {
     this.el.classList.toggle('lunatic', !!v?.lunatic);
     // Split view: a header saying which session this half is (the auto label and its sentence).
     const labelled = v && (v.mode === 'claude' || v.hasTranscript || v.seeded) ? v.label : null;
-    this.headLabel.textContent = v ? (v.mode === 'claude' ? '✳ ' : '') + (labelled?.label || v.title || v.name) : 'No tab';
+    this.headLabel.textContent = v ? v.mark + (labelled?.label || v.title || v.name) : 'No tab';
     const sum = !v ? '' : labelled?.summary || (v.title && v.title !== this.headLabel.textContent ? v.title : v.tilde(v.cwd));
     this.headSum.textContent = sum; this.headSum.title = sum;
     if (!v) { this.statusEl.textContent = 'No tab'; this.whereEl.textContent = ''; return; }
@@ -139,6 +139,9 @@ export class Pane {
     this.statusEl.textContent = v.mode === 'shell' ? 'Shell'
       : pending ? `${pending.name.replace(/^mcp__/, '')}${pending.summary ? ': ' + pending.summary : ''}`
       : v.busy ? 'Working…' : 'Ready';
+    this.launchBtn.textContent = `Launch ${v.agentName}`;
+    // Lunatic mode reads Claude Code's prompts; Antigravity has its own auto mode (shift+tab).
+    this.lunaticBtn.hidden = v.mode === 'claude' && v.agent === 'agy';
     this.lunaticBtn.classList.toggle('on', v.lunatic);
     this.lunaticBtn.textContent = v.lunatic ? '🌀 Lunatic ON' : '🌀 Lunatic';
     // A shell needs its full 12-row terminal visible to navigate; shorter panes clip the prompt off the top.

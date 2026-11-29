@@ -15,14 +15,17 @@ import { handoff, writeInstance, clearInstance } from './instance.js';
 import { welcomeInfo } from './setup.js';
 import { cachedLabel } from './labeler.js';
 import { WIN, DATA_DIR, INSTALL_CLAUDE, shq, cdCommand } from './platform.js';
-import { stopProcHelper } from './procwatch.js';
+import { stopProcHelper, type AgentKind } from './procwatch.js';
+import { AGENTS, agentOf } from './agents.js';
+import { agyEntries } from './agy.js';
+import { agyConnect, agyDisconnect } from './agyplugin.js';
 import { clearRecordTool, forgetTab, handleNotes, handleRecordTool, recordToolEnv, type LaneRequest } from './recordtool.js';
 import { projectRoot, recordText, initRegistrar, registrarMsg, poke as pokeRegistrar, runNow as runRegistrar, setOn as setRegistrarOn, forgetDecision, closeFlag, takeNotes, dropNote } from './registrar.js';
 import { scheduling, setScheduling } from './prefs.js';
 import { findSessions } from './findsession.js';
 import { sessionText } from './steward.js';
 import { findTranscript, parseLine, type Entry } from './transcript.js';
-import { addLater, digestLater, laterFor, takeLater, pruneOpen, renameLater, reviewTabs, wrapUp } from './later.js';
+import { addLater, digestLater, laterFor, takeLater, pruneOpen, renameLater, reviewTabs, wrapUp, wrapDone } from './later.js';
 import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, type WorkspaceTab } from './workspaces.js';
 
 // Works from src/ (tsx) and build/ (compiled): both sit one level below the repo root.
@@ -168,8 +171,10 @@ function restoreTab(win: string, rec: WorkspaceTab, group?: string): Tab {
   // Waits (up to 20 s) for the new tab's login shell to finish starting before typing.
   if (id && rec.label) tab.seedLabel(rec.label);
   const more = rec.role === 'steward' ? stewardArgs(win) : '';
-  if (id) { resumeIds.set(tab.id, id); void tab.typeCommand(`claude --resume ${id}${more}`, 20_000); }
-  else if (rec.claude) void tab.typeCommand(`claude${more}`, 20_000);
+  tab.agent = rec.role === 'steward' ? 'claude' : agentOf(rec.agent);
+  const agent = AGENTS[tab.agent];
+  if (id) { resumeIds.set(tab.id, id); void tab.typeCommand(`${agent.resume(id)}${more}`, 20_000); }
+  else if (rec.claude) void tab.typeCommand(`${agent.command}${more}`, 20_000);
   return tab;
 }
 
@@ -190,7 +195,7 @@ const tabRecord = (t: Tab): WorkspaceTab => {
   if (pending && t.sessionId) resumeIds.delete(t.id);
   const sessionId = t.sessionId ?? pending ?? null;
   return { cwd: t.cwd, sessionId, title: t.title, claude: t.claudeRunning || (!!pending && !t.sessionId), label: t.savedLabel,
-    id: t.id, group: t.group, ...(t.lane ? { lane: t.lane, charter: t.charter } : {}), ...(t.role ? { role: t.role } : {}) };
+    id: t.id, group: t.group, ...(t.lane ? { lane: t.lane, charter: t.charter } : {}), ...(t.role ? { role: t.role } : {}), ...(t.agent !== 'claude' ? { agent: t.agent } : {}) };
 };
 const worthSaving = (list: Tab[]) => list.some((t) => t.sessionId);
 
@@ -267,7 +272,15 @@ function openWorkspace(win: string, name: string): string | null {
     if (rec.group && !groups.has(rec.group)) groups.set(rec.group, tab.group);
     opened.push(tab);
   }
-  if (!opened.length) return 'Everything in that workspace is already open';
+  if (!opened.length) {
+    // All of it is open already, maybe in a window that is behind others or on another desktop: go there.
+    const ids = w.tabs.map((r) => r.sessionId).filter(Boolean);
+    const at = [...tabs.values()].find((t) => t.claudeRunning && t.sessionId === (w.tabs[w.active]?.sessionId ?? ids[0]))
+      ?? [...tabs.values()].find((t) => t.claudeRunning && ids.includes(t.sessionId ?? ''));
+    if (!at) return 'Everything in that workspace is already open';
+    toWindow(at.windowId, { type: 'focus-tab', tab: at.id, raise: true });
+    return at.windowId === win ? null : `"${w.name}" is open in another window. Bringing it to the front.`;
+  }
   if (replace) closeTab(replace.id);
   bindWorkspace(win, w.name);
   const focus = opened[Math.min(w.active, opened.length - 1)] ?? opened[0]!;
@@ -312,11 +325,11 @@ function chooseFolder(tab: Tab): void {
 }
 
 /** Welcome screen: go to one of the recent folders (and optionally start Claude there). */
-function cdTo(tab: Tab, dir: string, launch: boolean): void {
+function cdTo(tab: Tab, dir: string, launch: boolean, agent: AgentKind = 'claude'): void {
   let ok = false;
   try { ok = path.isAbsolute(dir) && fs.statSync(dir).isDirectory(); } catch { /* gone */ }
   if (!ok) { toWindow(tab.windowId, { type: 'toast', text: 'That folder no longer exists' }); return; }
-  void tab.typeCommand(cdCommand(dir, launch ? 'claude' : undefined));
+  void tab.typeCommand(cdCommand(dir, launch ? AGENTS[agent].command : undefined));
 }
 
 /**
@@ -343,19 +356,58 @@ function openLane(from: string, r: LaneRequest): { text: string; isError?: boole
 }
 
 /** Type `prompt` into a tab's Claude input box (unsent) once Claude is up and showing it, not a question such as "trust this folder?". */
-function draftWhenReady(tab: Tab, prompt: string, alreadyUp = false, send = false): void {
+function draftWhenReady(tab: Tab, prompt: string | (() => string | null), alreadyUp = false, send = false, gaveUp?: () => void): void {
   let tries = 0, ready = alreadyUp ? 3 : 0;
   const timer = setInterval(() => {
-    if (!tabs.has(tab.id) || ++tries > 90) { clearInterval(timer); return; }
+    // A question on screen (trust this folder?) is waiting on you, for as long as you take: that time is not counted.
+    if (!tabs.has(tab.id) || (!tab.hasDialog && ++tries > 120)) { clearInterval(timer); gaveUp?.(); return; }
     if (!tab.claudeRunning || tab.hasDialog) { ready = 0; return; }
     if (++ready < 4) return; // up for about two seconds
     clearInterval(timer);
-    tab.draft(prompt);
+    // A prompt given as a function is made now, so whatever it does happens only once Claude is there to receive it.
+    const text = typeof prompt === 'string' ? prompt : prompt();
+    if (!text) return;
+    tab.draft(text);
     if (send) setTimeout(() => { if (tabs.has(tab.id) && tab.claudeRunning && !tab.hasDialog) tab.input('\r'); }, 600);
   }, 500);
 }
 
 // ---------- session tools: restart, hand off, split ----------
+const wrapping = new Set<string>(); // windows whose Unfinished tray is waiting for the Steward to come up
+/**
+ * Hand a window's Unfinished tray to its Steward. Nothing leaves the tray until the hand-off is known to
+ * have landed: the list is written to the project when the Steward is up, the request is sent, and the
+ * tray is emptied only once that request shows up in the Steward's own conversation log.
+ */
+function handOffTray(win: string, promptFor: (r: { file: string; added: number; sessions: number }) => string): void {
+  const say = (text: string) => toWindow(win, { type: 'toast', text });
+  if (wrapping.has(win)) { say('Already on it: the list leaves Unfinished once the Steward has it.'); return; }
+  const workspace = windowWorkspace.get(win) ?? '';
+  if (!laterFor(workspace).some((i) => i.digested !== false)) return;
+  const had = windowTabs(win).some((t) => t.role === 'steward' && t.claudeRunning);
+  const steward = openSteward(win);
+  const kept = (why: string) => { wrapping.delete(win); say(`${why} Nothing was removed from Unfinished.`); };
+  wrapping.add(win);
+  if (!had) say('Starting the Steward. Your list stays in Unfinished until the Steward has it.');
+  draftWhenReady(steward, () => {
+    const r = wrapUp(workspace);
+    if (!r) { kept('Could not write the list.'); return null; }
+    if (!r.added) { wrapDone(r.ids); sendLater(); wrapping.delete(win); return null; } // nothing was left open in any of them
+    let waited = 0;
+    const before = steward.heard(r.file); // an earlier hand-off of the same file does not count
+    const timer = setInterval(() => {
+      if (tabs.has(steward.id) && steward.heard(r.file) > before) {
+        clearInterval(timer); wrapping.delete(win);
+        wrapDone(r.ids); sendLater();
+        say(`The Steward has the list (${r.file}).`);
+      } else if (!tabs.has(steward.id) || ++waited > 120) {
+        clearInterval(timer);
+        kept(`The request did not reach the Steward. The items are written in ${r.file}.`);
+      }
+    }, 1000);
+    return promptFor(r);
+  }, had, true, () => kept('The Steward did not start.'));
+}
 const restarts = new Map<string, NodeJS.Timeout>();
 /**
  * Restart the Claude in a tab once it is idle: quit it, then start it again in the same tab.
@@ -364,6 +416,7 @@ const restarts = new Map<string, NodeJS.Timeout>();
  */
 function queueRestart(tab: Tab, mode: 'reload' | 'fresh', then = ''): { text: string; isError?: boolean } {
   if (!tab.claudeRunning) return { text: 'Claude is not running in this tab.', isError: true };
+  const agent = AGENTS[tab.agent];
   if (mode === 'reload' && !tab.sessionId) return { text: 'This session has no conversation to resume yet. Send a message first, or use mode "fresh".', isError: true };
   clearInterval(restarts.get(tab.id));
   let idle = 0, tries = 0;
@@ -380,9 +433,9 @@ function queueRestart(tab: Tab, mode: 'reload' | 'fresh', then = ''): { text: st
     void (async () => {
       for (let i = 0; i < 40 && tab.claudeRunning; i++) await new Promise((r) => setTimeout(r, 250));
       if (!tabs.has(tab.id)) return;
-      if (tab.claudeRunning) { say('Claude did not quit, so the session was not restarted'); return; }
+      if (tab.claudeRunning) { say(`${agent.name} did not quit, so the session was not restarted`); return; }
       if (mode === 'reload') resumeIds.set(tab.id, sid!);
-      if (!(await tab.typeCommand(mode === 'reload' ? `claude --resume ${sid}` : 'claude', 15_000))) { say('Could not restart Claude in this tab: its shell is busy'); return; }
+      if (!(await tab.typeCommand(mode === 'reload' ? agent.resume(sid!) : agent.command, 15_000))) { say(`Could not restart ${agent.name} in this tab: its shell is busy`); return; }
       say(mode === 'reload' ? 'Session reloaded: same conversation, fresh skills, MCP servers and settings' : 'Fresh session started');
       if (then) draftWhenReady(tab, then, false, true);
     })();
@@ -399,6 +452,7 @@ const HANDOFF = 'Write a handoff document for this conversation so a new session
 function splitSession(tab: Tab): void {
   const say = (text: string) => toWindow(tab.windowId, { type: 'toast', text });
   const sid = tab.sessionId;
+  if (tab.agent !== 'claude') { say(`Split in two works for Claude sessions only: ${AGENTS[tab.agent].name} cannot copy a conversation`); return; }
   if (!tab.claudeRunning || !sid) { say('Nothing to split yet: this tab has no conversation'); return; }
   const mates = windowTabs(tab.windowId).filter((t) => t.group === tab.group);
   if (mates.length >= 8) { say('This tab already has 8 sessions under it'); return; }
@@ -453,7 +507,7 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
   const win = me.windowId;
   const ws = windowWorkspace.get(win) ?? '';
   const open = () => windowTabs(win).filter((t) => !t.role);
-  const state = (t: Tab) => (!t.claudeRunning ? 'plain shell, no Claude running' : t.hasDialog ? 'WAITING on the user' : t.working ? 'WORKING now' : 'idle');
+  const state = (t: Tab) => (!t.claudeRunning ? 'plain shell, no agent running' : (t.hasDialog ? 'WAITING on the user' : t.working ? 'WORKING now' : 'idle') + (t.agent !== 'claude' ? ` (${AGENTS[t.agent].name})` : ''));
   const err = (text: string) => ({ text, isError: true });
   const handle = String(args.id ?? '').trim();
   if (name === 'list_sessions') {
@@ -472,8 +526,8 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
     }
     const it = laterFor(ws).find((i) => `C${i.id}` === handle);
     if (!it) return err(`No session ${handle}. Call list_sessions for the current handles.`);
-    const file = findTranscript(it.sessionId);
-    let entries: Entry[] = [];
+    const file = it.agent === 'agy' ? null : findTranscript(it.sessionId);
+    let entries: Entry[] = it.agent === 'agy' ? agyEntries(it.sessionId) : [];
     try { if (file) entries = fs.readFileSync(file, 'utf8').split('\n').flatMap(parseLine); } catch { /* unreadable */ }
     return { text: `${sessionText(it.label, entries)}\n\nState: closed${it.outcome ? `\nDigest: ${it.outcome}` : ''}${(it.loose ?? []).map((l) => `\nLoose end: ${l}`).join('')}` };
   }
@@ -485,10 +539,11 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
     try { if (!path.isAbsolute(dir) || !fs.statSync(dir).isDirectory()) return err(`"${dir}" is not a folder on this computer.`); } catch { return err(`"${dir}" is not a folder on this computer.`); }
     if (windowTabs(win).length >= 30) return err('This window already has 30 tabs. Close some first.');
     const tab = openTab(win, dir);
+    tab.agent = agentOf(args.agent);
     if (label) tab.seedLabel({ label, summary: prompt.replace(/\s+/g, ' ').slice(0, 200) });
-    void tab.typeCommand('claude', 20_000);
+    void tab.typeCommand(AGENTS[tab.agent].command, 20_000);
     draftWhenReady(tab, prompt);
-    return { text: `Opened T${tab.id}${label ? ` "${label}"` : ''} in ${dir}. The brief is being typed into its input box; the user reads it and presses Enter to start. The work belongs to that session now.` };
+    return { text: `Opened T${tab.id}${label ? ` "${label}"` : ''} in ${dir}${tab.agent !== 'claude' ? `, running ${AGENTS[tab.agent].name}` : ''}. The brief is being typed into its input box; the user reads it and presses Enter to start. The work belongs to that session now.` };
   }
   if (name === 'close_sessions') {
     const ids = (Array.isArray(args.ids) ? args.ids : []).map((x) => String(x).trim());
@@ -505,7 +560,7 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
   if (name === 'reopen_session') {
     const it = laterFor(ws).find((i) => `C${i.id}` === handle);
     if (!it || !takeLater(it.id)) return err(`No closed session ${handle}.`);
-    const t = restoreTab(win, { cwd: it.cwd, sessionId: it.sessionId, title: it.label, claude: true, label: { label: it.label, summary: it.summary } });
+    const t = restoreTab(win, { cwd: it.cwd, sessionId: it.sessionId, title: it.label, claude: true, label: { label: it.label, summary: it.summary }, agent: it.agent });
     sendLater();
     return { text: `Reopened "${it.label}" as T${t.id}; its conversation is resuming.` };
   }
@@ -562,7 +617,8 @@ const server = http.createServer((req, res) => {
     handleRecordTool(req, res, url.pathname.slice(5), (id, about) => {
       const t = tabs.get(id);
       return t ? recordText(t.registrarInput()?.cwd ?? t.cwd, id, about) : null;
-    }, openLane, stewardTool, (id, mode, then) => { const t = tabs.get(id); return t ? queueRestart(t, mode, then) : { text: 'This tab is no longer open.', isError: true }; });
+    }, openLane, stewardTool, (id, mode, then) => { const t = tabs.get(id); return t ? queueRestart(t, mode, then) : { text: 'This tab is no longer open.', isError: true }; },
+    (id) => tabs.get(id)?.agent === 'agy');
     return;
   }
   if (url.pathname === '/api/busy') {
@@ -716,33 +772,23 @@ server.on('upgrade', (req, sock, head) => {
       }
       if (m.type === 'later-schedule') { // the tray goes to the list, and the Steward is asked to put time for it on the calendar
         if (typeof m.prefs === 'string' && m.prefs.trim()) setScheduling(m.prefs);
-        const r = wrapUp(windowWorkspace.get(win) ?? '');
-        if (!r) { send(ws, { type: 'toast', text: 'Could not write the list; nothing was removed.' }); return; }
-        sendLater();
-        if (!r.added) return;
-        const had = windowTabs(win).some((t) => t.role === 'steward' && t.claudeRunning);
-        draftWhenReady(openSteward(win), `Put time on my calendar to finish the loose ends in ${r.file} (${r.added} unticked item${r.added === 1 ? '' : 's'}, most of them quick). ` +
+        handOffTray(win, (r) => `Put time on my calendar to finish the loose ends in ${r.file} (${r.added} unticked item${r.added === 1 ? '' : 's'}, most of them quick). ` +
           `How I like it scheduled: ${scheduling()} ` +
           'Read the file, group the items into as few blocks as will honestly cover them, and check my calendar for free time first. ' +
-          'Name each event after what gets finished, and put the file path and its items in the description. Show me the blocks you plan before creating them.', had);
+          'Name each event after what gets finished, and put the file path and its items in the description. Show me the blocks you plan before creating them.');
         return;
       }
       if (m.type === 'later-wrap') { // the whole tray goes to a list in the project, and the Steward is asked to consolidate it
-        const r = wrapUp(windowWorkspace.get(win) ?? '');
-        if (!r) { send(ws, { type: 'toast', text: 'Could not write the list; nothing was removed.' }); return; }
-        sendLater();
-        if (!r.added) return;
-        const had = windowTabs(win).some((t) => t.role === 'steward' && t.claudeRunning);
-        draftWhenReady(openSteward(win), `Consolidate the loose ends in ${r.file} (${r.added} just added from ${r.sessions} closed session${r.sessions === 1 ? '' : 's'}). ` +
+        handOffTray(win, (r) => `Consolidate the loose ends in ${r.file} (${r.added} just added from ${r.sessions} closed session${r.sessions === 1 ? '' : 's'}). ` +
           'Merge duplicates, strike the ones the project already shows are done (check the files, do not guess), and group what is left by what it touches. Rewrite the file that way. ' +
-          'Then tell me in a few lines what is left and how you would get it finished: one session to work through the list, or time on my calendar. Do not start either until I say.', had, true);
+          'Then tell me in a few lines what is left and how you would get it finished: one session to work through the list, or time on my calendar. Do not start either until I say.');
         return;
       }
       if (m.type === 'later-done') { takeLater(String(m.id)); sendLater(); return; }
       if (m.type === 'later-open') { // back as a tab, its session resumed
         const it = takeLater(String(m.id));
         if (it) {
-          const t = restoreTab(win, { cwd: it.cwd, sessionId: it.sessionId, title: it.label, claude: true, label: { label: it.label, summary: it.summary } });
+          const t = restoreTab(win, { cwd: it.cwd, sessionId: it.sessionId, title: it.label, claude: true, label: { label: it.label, summary: it.summary }, agent: it.agent });
           toWindow(win, { type: 'focus-tab', tab: t.id });
           sendLater();
         }
@@ -803,16 +849,31 @@ server.on('upgrade', (req, sock, head) => {
         // The Electron host has its own folder dialog; the Mac app and a plain browser use AppleScript's.
         if (HOST_DIALOGS) send(ws, { type: 'pick-folder', tab: tab.id, cwd: tab.cwd }); else chooseFolder(tab);
       }
-      else if (m.type === 'launch') void tab.typeCommand(m.kind === 'continue' ? 'claude -c' : m.kind === 'resume' ? 'claude --resume' : 'claude');
-      else if (m.type === 'cd' && typeof m.dir === 'string') cdTo(tab, m.dir, !!m.launch);
+      else if (m.type === 'launch') {
+        // Buttons on a tab that already ran an agent (Continue last, Launch) carry on with that one.
+        const kind = m.agent ? agentOf(m.agent) : tab.agent;
+        void tab.typeCommand(m.kind === 'continue' ? AGENTS[kind].continueCmd : m.kind === 'resume' ? 'claude --resume' : AGENTS[kind].command);
+      }
+      else if (m.type === 'cd' && typeof m.dir === 'string') cdTo(tab, m.dir, !!m.launch, agentOf(m.agent));
       else if (m.type === 'resume-session' && typeof m.id === 'string' && typeof m.dir === 'string') resumeIn(tab, m.id, m.dir);
       else if (m.type === 'install-claude') void tab.typeCommand(INSTALL_CLAUDE);
       else if (m.type === 'lunatic') tab.setLunatic(!!m.on);
       else if (m.type === 'session-tool') {
         if (m.action === 'reload') { const r = queueRestart(tab, 'reload'); send(ws, { type: 'toast', text: r.isError ? r.text : tab.working ? 'Reload queued: it happens when this turn ends' : 'Reloading this session…' }); }
         else if (m.action === 'split') splitSession(tab);
+        else if (m.action === 'agy-connect' || m.action === 'agy-disconnect') {
+          // Your click is the only thing that puts the plugin in a project, or takes it out.
+          const root = projectRoot(tab.registrarInput()?.cwd ?? tab.cwd);
+          const on = m.action === 'agy-connect';
+          const err = on ? agyConnect(root) : agyDisconnect(root);
+          send(ws, { type: 'toast', text: err ?? (on
+            ? `Added .agents/plugins/super-ui-registrar to ${path.basename(root)}. Antigravity sessions here get the Registrar after a restart (Session, Reload).`
+            : `Removed the Registrar plugin from ${path.basename(root)}`) });
+          for (const t of tabs.values()) if (t.agent === 'agy') t.refreshMode();
+        }
         else if (m.action === 'handoff') {
-          if (!tab.claudeRunning || tab.working || tab.hasDialog) send(ws, { type: 'toast', text: 'Wait until Claude is idle in this tab, then try again' });
+          if (tab.agent !== 'claude') send(ws, { type: 'toast', text: `Hand off works for Claude sessions only so far, not ${AGENTS[tab.agent].name}` });
+          else if (!tab.claudeRunning || tab.working || tab.hasDialog) send(ws, { type: 'toast', text: 'Wait until Claude is idle in this tab, then try again' });
           else tab.draft(HANDOFF);
         }
       }

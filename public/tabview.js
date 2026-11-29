@@ -65,7 +65,7 @@ export class TabView {
     this.id = id;
     this.send = (m) => send({ ...m, tab: id });
     this.home = home;
-    this.mode = 'shell'; this.cwd = ''; this.busy = false; this.lunatic = false;
+    this.mode = 'shell'; this.agent = 'claude'; this.linked = false; this.cwd = ''; this.busy = false; this.lunatic = false;
     this.attention = null; this.hasTranscript = false; this.tools = new Map();
     this.titles = { ai: '', custom: '', first: '' }; // session summary line sources
     this.pinned = true;      // transcript follows new content only while you're at the very bottom
@@ -114,6 +114,9 @@ export class TabView {
 
   get name() { return this.cwd ? this.cwd.split(/[\\/]/).filter(Boolean).pop() || this.cwd : 'shell'; }
   /** Session summary line: Claude's AI title, else one you set, else your first message. */
+  /** The mark before a running session's name: ✳ Claude, ◆ Antigravity. */
+  get mark() { return this.mode !== 'claude' ? '' : this.agent === 'agy' ? '◆ ' : '✳ '; }
+  get agentName() { return this.agent === 'agy' ? 'Antigravity' : 'Claude'; }
   get title() { return this.mode === 'claude' || this.hasTranscript ? (this.titles.ai || this.titles.custom || this.titles.first) : ''; }
   tilde(p) { return this.home && p.startsWith(this.home) ? '~' + p.slice(this.home.length) : p; }
 
@@ -391,9 +394,10 @@ export class TabView {
     requestAnimationFrame(step);
   }
 
-  setMode(mode, cwd) {
+  /** `agent`: which agent the tab runs or last ran ('claude', or 'agy' for Antigravity). */
+  setMode(mode, cwd, agent, linked) {
     const changed = mode !== this.mode || cwd !== this.cwd;
-    this.mode = mode; this.cwd = cwd;
+    this.mode = mode; this.cwd = cwd; this.agent = agent || 'claude'; this.linked = !!linked;
     if (changed) this.refreshEmpty();
   }
 

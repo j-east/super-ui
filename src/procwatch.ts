@@ -9,7 +9,10 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-export interface ClaudeProc { pid: number; cwd: string; startedAt: number; args: string }
+/** Which agent a tab is running: Claude Code, or Google Antigravity's CLI (`agy`). */
+export type AgentKind = 'claude' | 'agy';
+/** The agent running in a tab's shell (the name is from when Claude Code was the only one). */
+export interface ClaudeProc { pid: number; cwd: string; startedAt: number; args: string; kind: AgentKind }
 
 export interface ProcWatchEvents {
   shellCwd(cwd: string): void;
@@ -102,6 +105,13 @@ function isClaude(p: Proc): boolean {
   const base = (x: string) => x.slice(x.lastIndexOf('/') + 1);
   return base(a0) === 'claude' || (base(a0) === 'node' && base(a1) === 'claude');
 }
+/** Is this process the Antigravity CLI? */
+function isAgy(p: Proc): boolean {
+  if (WIN) return p.name === 'agy.exe';
+  const a0 = p.args.trim().split(/\s+/)[0] ?? '';
+  return a0.slice(a0.lastIndexOf('/') + 1) === 'agy';
+}
+const isAgent = (p: Proc) => isClaude(p) || isAgy(p);
 const SAFETY_POLL = 10_000; // look anyway this often, in case a change printed nothing
 
 // One listing shared by every tab that asks within the same moment (it lists every process on the machine).
@@ -173,7 +183,7 @@ export class ProcWatch {
     let list: Proc[] = []; let error: string | null = null;
     try { list = await processList(true); } catch (e) { error = String(e); }
     return { shellPid: this.shellPid, shell: list.find((p) => p.pid === this.shellPid) ?? null, cwd: this.lastCwd, claude: this.claude,
-      total: list.length, below: this.below(list), claudeLike: list.filter(isClaude), error, raw: WIN ? lastRaw : undefined };
+      total: list.length, below: this.below(list), claudeLike: list.filter(isAgent), error, raw: WIN ? lastRaw : undefined };
   }
 
   /** True when nothing runs in the shell's foreground (no child process), so typing a command is safe. */
@@ -195,7 +205,7 @@ export class ProcWatch {
     this.checkedAt = now;
     this.busy = true;
     try {
-      const found = this.below(await processList()).filter(isClaude);
+      const found = this.below(await processList()).filter(isAgent);
       if (this.stopped) return;
       if (found.length) {
         // Windows can show more than one (a launcher and the real one): the one Claude Code itself
@@ -203,7 +213,7 @@ export class ProcWatch {
         const child = found.find((p) => sessionCwd(p.pid)) ?? (found.length === 1 || ++this.tries > 6 ? found[0]! : null);
         const cwd = !child ? null : WIN ? sessionCwd(child.pid) ?? this.lastCwd : await lsofCwd(child.pid);
         if (this.stopped) return;
-        if (child && cwd) { this.tries = 0; this.claude = { pid: child.pid, cwd, startedAt: Date.now(), args: child.args }; this.ev.claudeStart(this.claude); }
+        if (child && cwd) { this.tries = 0; this.claude = { pid: child.pid, cwd, startedAt: Date.now(), args: child.args, kind: isAgy(child) ? 'agy' : 'claude' }; this.ev.claudeStart(this.claude); }
         else this.checkedAt = 0; // just starting; retry next tick
       } else if (!WIN) {
         this.tries = 0;

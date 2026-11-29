@@ -24,6 +24,7 @@ export function dialogCard(d, act) {
     card.append(steps);
   }
   card.append(h('div', 'dlg-text', d.text));
+  if (d.note) card.append(h('div', 'dlg-note', d.note));
   if (d.multi) card.append(h('div', 'dlg-hint', 'Pick any number, then Submit.'));
   const list = h('div', 'dlg-opts');
   d.options.forEach((o, i) => {

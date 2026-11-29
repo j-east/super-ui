@@ -106,7 +106,9 @@ export function handleNotes(req: http.IncomingMessage, res: http.ServerResponse,
 export function handleRecordTool(req: http.IncomingMessage, res: http.ServerResponse, tab: string, record: (tab: string, about: string) => string | null,
   openLane: (tab: string, r: LaneRequest) => { text: string; isError?: boolean },
   /** The Steward's tools: null when `tab` is not a Steward. */
-  steward: (tab: string, name?: string, args?: Record<string, unknown>) => { text: string; isError?: boolean } | null, restart: Restart): void {
+  steward: (tab: string, name?: string, args?: Record<string, unknown>) => { text: string; isError?: boolean } | null, restart: Restart,
+  /** True for a tab whose agent is not Claude Code: it gets the record and restart, not lanes (a lane is a Claude session with a launch note). */
+  plain: (tab: string) => boolean = () => false): void {
   // Claude Code sends no Origin; a web page would. Only the holder of the token gets an answer.
   if (!recordToolOn() || req.headers.origin || req.headers.authorization !== `Bearer ${token}`) { res.writeHead(403).end(); return; }
   if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }).end(); return; }
@@ -121,7 +123,7 @@ export function handleRecordTool(req: http.IncomingMessage, res: http.ServerResp
       reply({ protocolVersion: typeof m.params?.protocolVersion === 'string' ? m.params.protocolVersion : '2025-03-26',
         capabilities: { tools: {} }, serverInfo: { name: 'registrar', version: '1' } });
     } else if (m.method === 'ping') reply({});
-    else if (m.method === 'tools/list') reply({ tools: steward(tab) ? [TOOL, ...STEWARD_TOOLS, RESTART_TOOL] : [TOOL, LANE_TOOL, RESTART_TOOL] });
+    else if (m.method === 'tools/list') reply({ tools: steward(tab) ? [TOOL, ...STEWARD_TOOLS, RESTART_TOOL] : plain(tab) ? [TOOL, RESTART_TOOL] : [TOOL, LANE_TOOL, RESTART_TOOL] });
     else if (m.method === 'tools/call' && m.params?.name === RESTART_TOOL.name) {
       const a = m.params?.arguments ?? {};
       const out = restart(tab, a.mode === 'fresh' ? 'fresh' : 'reload', typeof a.then === 'string' ? a.then.trim().slice(0, 2000) : '');

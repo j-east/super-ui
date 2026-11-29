@@ -8,7 +8,7 @@ const h = (tag, cls, text) => {
   return n;
 };
 
-/** Latest answer from the server: { claude: {path, version} | null, recents: [{cwd, at}] }; null until it arrives. */
+/** Latest answer from the server: { claude: {path, version} | null, antigravity: bool, recents: [{cwd, at}] }; null until it arrives. */
 let info = null;
 export const setWelcomeInfo = (i) => { info = i; };
 /** Saved workspaces changed (one was saved or deleted). */
@@ -73,7 +73,8 @@ export function welcomeEl(view) {
 
   const main = h('div', 'wl-row');
   main.append(
-    btn(missing ? '' : 'primary', '✳ Launch Claude', 'runs claude here', () => act({ type: 'launch', kind: 'new' })),
+    btn(missing ? '' : 'primary', '✳ Launch Claude', 'runs claude here', () => act({ type: 'launch', kind: 'new', agent: 'claude' })),
+    ...(info?.antigravity ? [btn('', '◆ Launch Antigravity', 'runs agy here', () => act({ type: 'launch', kind: 'new', agent: 'agy' }))] : []),
     btn('', 'Choose folder…', 'runs cd for you', () => view.send({ type: 'choose-folder' })),
     btn('', 'Resume…', 'pick an old session', () => act({ type: 'launch', kind: 'resume' })));
   root.append(main);

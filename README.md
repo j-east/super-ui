@@ -133,6 +133,30 @@ typed in (you press Enter to start them), and closes finished tabs. What it does
 not do is the work itself. That always goes to a session of its own, for a practical reason: the
 Steward's memory stays about your workspace, and the session doing the work starts clean.
 
+The Steward works from a small folder of its own that the app makes for each workspace. The first time,
+Claude Code asks whether you trust that folder. Say yes once and the app answers that question for its
+own folders from then on.
+
+## Not only Claude: Antigravity
+
+Start Google Antigravity's command-line agent (`agy`) in a tab and it gets the same treatment: the
+conversation rendered above its terminal, a tab that names itself, question cards, the inbox, the
+Registrar reading along, and its place in your workspace when you reopen it. Antigravity tabs carry a
+◆ where Claude tabs carry a ✳. If `agy` is installed, the start screen has a **Launch Antigravity**
+button; typing `agy` in any tab's terminal works too. You can ask the Steward to open a session in
+Antigravity by name.
+
+To let Antigravity sessions in a project check the Registrar's record and receive its heads-ups, open
+**↻ Session** in an Antigravity tab and choose **Connect Antigravity to the Registrar**. That puts one
+small plugin folder in the project (`.agents/plugins/super-ui-registrar`, which hides itself from git),
+because Antigravity has no way to add a tool for a single session. **Disconnect** removes it. Outside
+the app the plugin does nothing. A new conversation's very first turn can come before Antigravity has
+connected the tool; from the second turn it is there.
+
+This is new and narrower than the Claude side. Lanes, Hand off, Split in two, Lunatic mode and the
+Resume lists are Claude only for now. Labels, digests and the
+Registrar itself still run on your Claude account, so Claude Code needs to be installed either way.
+
 ## Get started in two minutes
 
 You need [Claude Code](https://claude.com/claude-code) and a Claude subscription. If Claude Code isn't
@@ -173,12 +197,20 @@ your computer. Turn the Registrar off with the switch in its panel; see the
 [developer notes](docs/DEVELOPMENT.md) for the settings that turn off labels.
 
 **Is this made by Anthropic?**
-No. This is an independent project. It is not made or endorsed by Anthropic. "Claude" and "Claude Code"
-are Anthropic's trademarks.
+No. This is an independent project. It is not made or endorsed by Anthropic or by Google. "Claude" and
+"Claude Code" are Anthropic's trademarks; "Antigravity" and "Gemini" are Google's.
+
+**What happens to my Antigravity sessions' text?**
+The same as with Claude sessions: short excerpts go to Claude on your own account for the tab label,
+the Registrar and the close digest. If a project's text must not reach Anthropic, turn labels and the
+Registrar off (see the [developer notes](docs/DEVELOPMENT.md)) before you open it here.
 
 **Does it change how Claude Code works?**
-No. It runs the real Claude Code and reads the session history Claude Code already saves. It writes
-nothing into your Claude settings, and into your projects only the lists you ask for (the loose-ends list, and what the Steward writes). Inside the app, Claude starts with one extra read-only
+No. It runs the real Claude Code and reads the session history Claude Code already saves. It never
+edits settings that apply to your whole computer: nothing under `~/.claude`, nothing under `~/.gemini`,
+no shell profile. What it adds to a session, it passes on the command line for that session only. Into
+your projects it writes only what you ask for: the loose-ends list, what the Steward writes, and the
+Antigravity plugin folder if you connect one. Inside the app, Claude starts with one extra read-only
 tool for checking the Registrar's record and a hook that brings in its heads-ups; outside the app,
 nothing changes.
 
@@ -212,6 +244,7 @@ Building from source, the architecture, and the test loop are in [docs/DEVELOPME
 
 Version 0.4, used daily by its author, and young. It reads Claude Code's screen and session files, which
 Anthropic can change at any time, so a Claude Code update can break a feature until this catches up.
+The same goes for Antigravity and Google.
 
 ## License
 

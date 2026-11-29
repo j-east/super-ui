@@ -58,7 +58,7 @@ are not detected.
 - **`native/`** The macOS shell: windows, menus, notifications, quit warnings. It starts the server and
   stops it when the app quits.
 - **`src/`** The server. `tab.ts` owns a shell in a pty and a headless copy of its screen. `procwatch.ts`
-  notices when `claude` starts in it, `transcript.ts` follows that session's log, `screen.ts` reads
+  notices when `claude` (or `agy`) starts in it, `transcript.ts` follows that session's log, `screen.ts` reads
   dialogs off the screen, `labeler.ts` writes tab labels, `registrar.ts` keeps the per-project record
   and `recordtool.ts` serves it to sessions.
 - **`public/`** The page, in plain JavaScript modules with no build step.
@@ -166,6 +166,51 @@ directly; sessions reach it through the `restart_session` tool on the tab's MCP 
 pre-approved, so Claude Code asks before a session restarts itself. Hand off types a prompt asking
 for a handoff document followed by a `restart_session` call with mode `fresh`. Split opens a sub-tab
 in the same group running `claude --resume <id> --fork-session`.
+
+## Other agents: Antigravity
+
+A tab's agent is whatever agent process is the child of its shell: `procwatch.ts` recognises `claude`
+and `agy` and reports which (`kind`). Everything past that point works on display entries, so a second
+agent needs three things, all in `src/agy.ts` for Antigravity:
+
+- **Which conversation.** `agy` holds `~/.gemini/antigravity-cli/presence/<id>.lock` open for the
+  conversation it is on. `AgyLocator` lists the process's open files (`lsof`) every 1.5 s and takes the id
+  from that, so two sessions in one folder are never mixed up and `/clear` is followed. Without `lsof`
+  (Windows, untested) it falls back to `cache/last_conversations.json`.
+- **Where the log is.** `brain/<id>/.system_generated/logs/transcript_full.jsonl`, one JSON line per
+  finished step, appended as the session runs.
+- **How lines read.** `agyParser()` turns `USER_INPUT`, `PLANNER_RESPONSE` and tool-result steps into
+  the same entries `transcript.ts` makes. Results carry no id; they follow their calls in order.
+
+`TranscriptFollower` takes the locator and the parser as arguments. `screen.ts` reads Antigravity's
+dialogs with `dialog(true)`: `>` for the cursor, a `↑/↓ Navigate` line required below, rows picked with
+arrow keys. `agents.ts` holds the commands typed per agent (`agy`, `agy -c`, `agy --conversation <id>`).
+A saved tab, and an Unfinished tray entry, records `agent: "agy"` so it is resumed with the right one.
+
+**The Registrar in Antigravity** (`src/agyplugin.ts`). Antigravity has no `--mcp-config`: an MCP server
+is either global (`~/.gemini/config/mcp_config.json`, which the app never edits) or part of a plugin,
+and a project's `.agents/plugins.json` may not point outside the project ("escapes workspace root").
+So the plugin goes in the project, and only when the user clicks Connect in the Session menu:
+`.agents/plugins/super-ui-registrar/` with `plugin.json`, `mcp_config.json`, `hooks.json`, `bridge.mjs`,
+`note.txt` and a `.gitignore` of `*`. `bridge.mjs` runs under the app's Node. As the MCP server it
+passes each JSON-RPC line to the tab's own `/mcp/<tab>` address, which it reads from the file named in
+`CLAUDE_PANE_MCP` (the tab's shell has it, agy and its children inherit it). As the hook it injects the
+launch note at `SessionStart` and the tab's waiting heads-ups at `PreInvocation`. With no such variable
+(agy run outside the app) it lists no tools and injects nothing. An Antigravity tab is offered
+`check_record` and `restart_session`, not `open_lane`. Three things learned the hard way: agy sends
+`server/discover` before `initialize` and drops a server that answers it with an error (the bridge
+answers `{}`); it connects plugin MCP servers as the first message goes out, so the first turn's tool
+list lacks them (waiting in the hook does not help); and the model reaches the tool through
+`call_mcp_tool`, which the log reader unwraps. A connected project's copy is refreshed when agy starts
+there, since a new build can move Node.
+
+**No global edits.** The app writes to its own data folder and, on request, into the project. It does
+not write under `~/.claude` or `~/.gemini`, and avoids causing such writes: the trust question is
+answered automatically for Claude Code only, because Antigravity saves a yes in its global settings.
+
+Not done: lanes for Antigravity. Past Antigravity sessions are not in Resume or
+Find a session. Names in the code still say "claude" where they mean "an agent" (`claudeRunning`,
+`mode: 'claude'`).
 
 ## Environment switches
 

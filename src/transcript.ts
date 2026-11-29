@@ -228,16 +228,20 @@ export class TranscriptFollower {
   private all: Entry[] = [];
   private queue: string[] = [];
   private timer: NodeJS.Timeout | undefined;
+  private parse: (line: string) => Entry[];
 
   /**
    * `locate`: what Claude Code itself says this claude process's session is. `{ file }` once it has a
    * transcript, `{ file: null }` while it has none yet (a session with no message), null if it can't
    * say. Only in that last case do we guess from the folder: guessing while the session is known would
    * pick up another tab's transcript when two sessions run in the same folder.
+   * `makeParser`: a reader for one file's lines. Claude Code's by default; another agent's log has its own
+   * (see agy.ts), and may keep state from line to line, so each file gets a new one.
    */
   constructor(private dir: string, private since: number, private ev: FollowerEvents, resume?: string | null,
-    private locate?: () => { file: string | null } | null) {
+    private locate?: () => { file: string | null } | null, private makeParser: () => (line: string) => Entry[] = () => parseLine) {
     this.adoptedAt = since;
+    this.parse = makeParser();
     if (resume) { this.file = findTranscript(resume, dir) ?? path.join(dir, `${resume}.jsonl`); this.seek(this.file); }
   }
 
@@ -273,7 +277,7 @@ export class TranscriptFollower {
     this.partial = lines.pop() ?? '';
     if (this.skipFirstLine) { lines.shift(); this.skipFirstLine = false; } // started mid-line
     const before = visibleQueue(this.queue).join('\0');
-    const fresh = lines.flatMap((l) => (applyQueueOp(l, this.queue) ? [] : parseLine(l))).filter((e) => {
+    const fresh = lines.flatMap((l) => (applyQueueOp(l, this.queue) ? [] : this.parse(l))).filter((e) => {
       if (e.kind !== 'title') return true;
       // Claude Code rewrites the title line over and over: keep one per kind, only when it changes.
       this.titleSeen.add(e.source);
@@ -351,6 +355,7 @@ export class TranscriptFollower {
     this.decoder = new StringDecoder('utf8');
     this.all = [];
     this.queue = [];
+    this.parse = this.makeParser();
   }
 
   private adopt(file: string): void {

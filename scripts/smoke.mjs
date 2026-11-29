@@ -25,8 +25,10 @@ fs.writeFileSync(fake, `const fs = require('fs'); const log = (m) => fs.appendFi
 log('started pid ' + process.pid + ' tty ' + !!process.stdin.isTTY);
 log('argv ' + JSON.stringify(process.argv.slice(2)));
 process.on('exit', (c) => log('exit ' + c));
+// The app's own background calls (version check, labels) come without a terminal: answer and leave, or they pile up.
+if (!process.stdin.isTTY) { console.log('fake claude up'); process.exit(0); }
 setInterval(() => {}, 1000);
-process.stdin.on('end', () => log('stdin ended'));
+process.stdin.on('end', () => { log('stdin ended'); process.exit(0); }); // its terminal is gone
 process.stdin.on('error', (e) => log('stdin error ' + e));
 process.stdin.on('data', (d) => { log('data ' + JSON.stringify(String(d))); if (String(d).includes('.exit')) process.exit(0); });
 console.log('fake claude up');

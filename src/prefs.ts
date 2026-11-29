@@ -8,7 +8,7 @@ import { DATA_DIR } from './platform.js';
 
 const FILE = path.join(DATA_DIR, 'prefs.json');
 export const DEFAULT_SCHEDULING = '30-minute blocks on weekdays during working hours, in the next free slots this week, on my main calendar.';
-let prefs: { scheduling?: string; trusted?: string[] } = {};
+let prefs: { scheduling?: string; trusted?: string[]; ownTrusted?: boolean } = {};
 try { prefs = JSON.parse(fs.readFileSync(FILE, 'utf8')) ?? {}; } catch { /* first run */ }
 
 export const scheduling = () => (typeof prefs.scheduling === 'string' && prefs.scheduling.trim()) || DEFAULT_SCHEDULING;
@@ -23,9 +23,14 @@ export function setScheduling(text: string): void {
 // Folders where you answered Claude Code's "trust this folder?" with yes, in this app. Claude Code does not
 // keep that answer for every folder (your home folder is asked again each time), so the app gives the
 // same answer for you the next time. Exact folders only: a subfolder is asked about on its own.
-export const isTrusted = (cwd: string) => Array.isArray(prefs.trusted) && prefs.trusted.includes(cwd);
+//
+// The app's own folders (the Steward works in one per workspace, under the data folder) are one answer for
+// all of them: you are asked the first time, told so, and not again.
+export const isOwnFolder = (cwd: string) => cwd === DATA_DIR || cwd.startsWith(DATA_DIR + path.sep);
+export const isTrusted = (cwd: string) => (isOwnFolder(cwd) && prefs.ownTrusted === true) || (Array.isArray(prefs.trusted) && prefs.trusted.includes(cwd));
 export function rememberTrust(cwd: string): void {
   if (!cwd || isTrusted(cwd)) return;
+  if (isOwnFolder(cwd)) { prefs.ownTrusted = true; save(); return; }
   prefs.trusted = [...(Array.isArray(prefs.trusted) ? prefs.trusted : []), cwd].slice(-500);
   save();
 }

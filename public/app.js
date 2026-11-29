@@ -30,7 +30,12 @@ let pendingFocus = null;
 // ---------- themes ----------
 let themeName = localStorage.getItem('theme') || DEFAULT_THEME;
 const themeSel = $('theme');
-for (const [k, t] of Object.entries(THEMES)) themeSel.append(new Option(t.label, k));
+for (const dark of [true, false]) { // the list is long: dark ones first, then light
+  const g = document.createElement('optgroup');
+  g.label = dark ? 'Dark' : 'Light';
+  for (const [k, t] of Object.entries(THEMES)) if (t.dark === dark) g.append(new Option(t.label, k));
+  themeSel.append(g);
+}
 themeSel.value = THEMES[themeName] ? themeName : DEFAULT_THEME;
 let theme = applyTheme(themeSel.value, []);
 themeSel.onchange = () => {
@@ -196,7 +201,7 @@ function renderTabs() {
     const main = document.createElement('span');
     main.className = 'tname';
     const head = tabLabel(v) || v.title || v.name;
-    main.textContent = (v.mode === 'claude' ? '✳ ' : '') + head + (v.lunatic ? ' 🌀' : '');
+    main.textContent = v.mark + head + (v.lunatic ? ' 🌀' : '');
     name.append(main);
     const lanes = members.filter((x) => x !== v).map((x) => x.lane || 'session');
     if (head !== v.name || lanes.length) {
@@ -227,7 +232,7 @@ function renderTabs() {
   const waiting = [...views.values()].filter((v) => v.attention).length;
   const base = !active ? 'Claude Code Super UI'
     : active.title ? `${active.title} · ${active.name}`
-    : `${active.mode === 'claude' ? 'claude' : 'shell'} · ${active.name}`;
+    : `${active.mode === 'claude' ? active.agentName : 'shell'} · ${active.name}`;
   document.title = waiting ? `(${waiting}) ${base}` : base;
   if (waiting !== lastBadge) { lastBadge = waiting; native?.postMessage({ type: 'badge', count: waiting }); }
 }
@@ -252,7 +257,7 @@ function showTabCard(t, v, n) {
     if (v.title && v.title !== head) tabCard.append(row('tc-title', v.title));
     const state = v.mode !== 'claude' ? 'Shell' : v.attention === 'input' ? 'Waiting for you'
       : v.busy ? 'Working…' : v.attention ? 'Finished' : 'Ready';
-    tabCard.append(row('tc-meta', `${state} · ${v.tilde(v.cwd)}${n <= 9 ? ` · ⌘${n}` : ''}`));
+    tabCard.append(row('tc-meta', `${state}${v.mode === 'claude' && v.agent === 'agy' ? ' · Antigravity' : ''} · ${v.tilde(v.cwd)}${n <= 9 ? ` · ⌘${n}` : ''}`));
     tabCard.hidden = false;
     const r = t.getBoundingClientRect();
     // Beside the tab list, level with the tab.
@@ -588,12 +593,25 @@ for (const [action, name, sub] of [
   b.onclick = () => { sessionMenu.hidden = true; if (active) send({ type: 'session-tool', tab: active.id, action }); active?.term.focus(); };
   sessionMenu.append(b);
 }
+// Antigravity tabs only: put the Registrar's plugin in this project, or take it out. Nothing is written until you click.
+const agyLink = document.createElement('button');
+agyLink.onclick = () => { sessionMenu.hidden = true; if (active) send({ type: 'session-tool', tab: active.id, action: active.linked ? 'agy-disconnect' : 'agy-connect' }); active?.term.focus(); };
+sessionMenu.append(agyLink);
+function renderAgyLink() {
+  agyLink.hidden = active?.agent !== 'agy';
+  const t = document.createElement('b'); const s = document.createElement('span');
+  t.textContent = active?.linked ? 'Disconnect Antigravity from the Registrar' : 'Connect Antigravity to the Registrar';
+  s.textContent = active?.linked ? 'Removes the folder .agents/plugins/super-ui-registrar from this project.'
+    : 'Adds a small plugin folder to this project (.agents/plugins/super-ui-registrar, ignored by git) so Antigravity sessions here can check the record and receive heads-ups. Antigravity\'s own settings are not touched.';
+  agyLink.replaceChildren(t, s);
+}
 $('session-btn').onclick = (e) => {
   e.stopPropagation();
-  if (!active || active.mode !== 'claude') { toast('Open a tab with Claude running first'); return; }
+  if (!active || active.mode !== 'claude') { toast('Open a tab with a session running first'); return; }
   const r = $('session-btn').getBoundingClientRect();
   sessionMenu.style.top = r.bottom + 4 + 'px';
   sessionMenu.style.right = Math.max(8, innerWidth - r.right) + 'px';
+  renderAgyLink();
   sessionMenu.hidden = !sessionMenu.hidden;
 };
 document.addEventListener('click', (e) => { if (!sessionMenu.contains(e.target)) sessionMenu.hidden = true; });
@@ -642,7 +660,7 @@ function onMessage(m) {
     const v = new TabView(m.tab, { send, theme: theme.term, home, screen: m.screen, pane: m.role === 'steward' ? dockPane : focused });
     views.set(m.tab, v);
     v.group = m.group ?? m.tab; v.lane = m.lane ?? ''; v.role = m.role ?? '';
-    v.setMode(m.mode, m.cwd);
+    v.setMode(m.mode, m.cwd, m.agent, m.linked);
     v.reset(m.entries);
     v.setQueue(m.queue ?? []);
     v.lunatic = m.lunatic; v.busy = m.busy; v.snapRows = m.snapRows ?? 0; v.label = m.label ?? null; v.setDialog(m.dialog ?? null);
@@ -662,7 +680,7 @@ function onMessage(m) {
     case 'output': v.term.write(m.data); return;
     case 'transcript-reset': v.reset(m.entries); renderTabs(); break;
     case 'transcript-append': v.append(m.entries); renderTabs(); break;
-    case 'mode': v.setMode(m.mode, m.cwd); if (shown(v)) v.layout(); renderTabs(); break;
+    case 'mode': v.setMode(m.mode, m.cwd, m.agent, m.linked); if (shown(v)) v.layout(); renderTabs(); break;
     case 'activity': v.busy = m.busy; renderTabs(); break;
     case 'lunatic': v.lunatic = m.on; renderTabs(); break;
     case 'attention': alertTab(v, m.reason, m.label); break;
@@ -671,7 +689,7 @@ function onMessage(m) {
     case 'dialog': v.setDialog(m.dialog); return;
     case 'snap': v.snapRows = m.rows; paneOf(v)?.autoSnap(); return;
     case 'queue': v.setQueue(m.items); return;
-    case 'trust-auto': v.note('Folder trusted, as you chose before in this app.', 'note'); break;
+    case 'trust-auto': v.note(m.own ? 'Folder trusted: it is one of the app\'s own, as you chose before.' : 'Folder trusted, as you chose before in this app.', 'note'); break;
     case 'auto-answer': v.note(`🌀 Lunatic mode picked: ${m.label}`, 'note lunatic-note'); break;
     case 'tab-moved': // moved to another window: drop the view here, the tab lives on there
     case 'tab-closed': {

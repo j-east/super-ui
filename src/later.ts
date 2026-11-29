@@ -22,6 +22,8 @@ export interface LaterItem {
   /** The workspace it was closed in ('' for a window without one). */
   workspace: string;
   lane?: string; charter?: string;
+  /** Set when the session is not Claude Code's ('agy': Antigravity), so reopening resumes it the right way. */
+  agent?: string;
 }
 
 const FILE = path.join(DATA_DIR, 'later.json');
@@ -50,7 +52,7 @@ export function addLater(rec: WorkspaceTab, workspace: string, left = ''): strin
   items.push({ id, sessionId: rec.sessionId, cwd: rec.cwd,
     label: (rec.label?.label || rec.title || path.basename(rec.cwd)).slice(0, 80), summary: (rec.label?.summary ?? '').slice(0, 400),
     left: left.slice(0, 300), closedAt: Date.now(), workspace,
-    ...(rec.lane ? { lane: rec.lane, charter: rec.charter } : {}) });
+    ...(rec.lane ? { lane: rec.lane, charter: rec.charter } : {}), ...(rec.agent ? { agent: rec.agent } : {}) });
   if (items.length > MAX) items = items.sort((a, b) => a.closedAt - b.closedAt).slice(-MAX);
   save();
   return id;
@@ -111,7 +113,7 @@ export function digestLater(id: string, t: CleanupInput, changed: () => void): v
  * todo/loose-ends.md, in the folder most of those sessions ran in. Sessions still being digested stay.
  * Returns the file and how many lines were added, or null if there was nothing to move or it could not be written.
  */
-export function wrapUp(workspace: string): { file: string; folder: string; added: number; sessions: number } | null {
+export function wrapUp(workspace: string): { file: string; folder: string; added: number; sessions: number; ids: string[] } | null {
   const mine = laterFor(workspace).filter((i) => i.digested !== false);
   if (!mine.length) return null;
   const count = new Map<string, number>();
@@ -121,15 +123,34 @@ export function wrapUp(workspace: string): { file: string; folder: string; added
   const lines: string[] = [];
   for (const i of [...mine].reverse()) for (const l of i.loose?.length ? i.loose : i.left ? [i.left] : []) lines.push(`- [ ] ${l.replace(/\s+/g, ' ')} (from "${i.label}")`);
   try {
-    if (lines.length) {
+    // A second try after a hand-off that did not land finds its lines already there: they are not written twice.
+    let have = ''; try { have = fs.readFileSync(file, 'utf8'); } catch { /* new file */ }
+    const fresh = lines.filter((l) => !have.includes(l) && !have.includes(l.replace('- [ ]', '- [x]')));
+    if (fresh.length) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      const head = fs.existsSync(file) ? '' : '# Loose ends\n\nThings left open by Claude Code sessions that were closed. A session opened from the Unfinished tray works through them and ticks them off.\n';
-      fs.appendFileSync(file, `${head}\n## Wrapped up ${new Date().toISOString().slice(0, 10)}\n\n${lines.join('\n')}\n`);
+      const head = have ? '' : '# Loose ends\n\nThings left open by Claude Code sessions that were closed. A session opened from the Unfinished tray works through them and ticks them off.\n';
+      fs.appendFileSync(file, `${head}\n## Wrapped up ${new Date().toISOString().slice(0, 10)}\n\n${fresh.join('\n')}\n`);
     }
   } catch { return null; }
-  items = items.filter((i) => !mine.includes(i));
+  return { file, folder, added: lines.length, sessions: mine.length, ids: mine.map((i) => i.id) };
+}
+
+const ARCHIVE = path.join(DATA_DIR, 'later-archive.json');
+/**
+ * Take wrapped-up entries out of the tray, once whoever was handed the list has it. They are not thrown
+ * away: the last few hundred are kept in later-archive.json, so a tray emptied by mistake can be put back.
+ */
+export function wrapDone(ids: string[]): void {
+  const gone = items.filter((i) => ids.includes(i.id));
+  if (!gone.length) return;
+  try {
+    let old: unknown[] = [];
+    try { const d = JSON.parse(fs.readFileSync(ARCHIVE, 'utf8')); if (Array.isArray(d.items)) old = d.items; } catch { /* first */ }
+    const at = Date.now();
+    fs.writeFileSync(ARCHIVE, JSON.stringify({ items: [...old, ...gone.map((i) => ({ ...i, wrappedAt: at }))].slice(-300) }, null, 2), { mode: 0o600 });
+  } catch { /* the list file in the project still has them */ }
+  items = items.filter((i) => !ids.includes(i.id));
   save();
-  return { file, folder, added: lines.length, sessions: mine.length };
 }
 
 // ---------- clean up ----------

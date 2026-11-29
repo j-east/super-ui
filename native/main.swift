@@ -209,6 +209,7 @@ final class PaneWindow: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationDe
     case "tab-dropped":
       app?.tabDropped(from: self, tab: "\(d["tab"] ?? "")", only: d["only"] as? Bool ?? false)
     case "raise": // the inbox in another window asked for a tab here
+      if window.isMiniaturized { window.deminiaturize(nil) }
       window.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
     case "close-window":

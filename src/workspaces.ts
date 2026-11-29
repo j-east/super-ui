@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DATA_DIR } from './platform.js';
 import { projectDirFor } from './transcript.js';
+import { agyTranscript } from './agy.js';
 
 const DIR = path.join(DATA_DIR, 'workspaces');
 
@@ -13,7 +14,9 @@ export interface WorkspaceTab { cwd: string; sessionId: string | null; title: st
   /** Lanes: `id` is the tab's id when saved, `group` the id its row is keyed by, so a reopen can put lanes back under their tab. */
   id?: string; group?: string; lane?: string; charter?: string;
   /** 'steward' for the window's Steward session. */
-  role?: string }
+  role?: string;
+  /** The agent the session belongs to, when it is not Claude Code ('agy': Antigravity). It decides how the session is resumed. */
+  agent?: string }
 /** `auto`: the app named it (from the project folder); it has not been renamed by you. */
 export interface Workspace { name: string; savedAt: string; createdAt?: string; auto?: boolean; active: number; tabs: WorkspaceTab[] }
 export interface WorkspaceInfo { name: string; savedAt: string; createdAt: string; auto: boolean; tabs: number; titles: string[]; folders: string[]; covered: boolean;
@@ -71,7 +74,7 @@ export function listWorkspaces(): WorkspaceInfo[] {
   return all.map((w) => ({ name: w.name, savedAt: w.savedAt, createdAt: w.createdAt ?? w.savedAt, auto: !!w.auto, tabs: w.tabs.length,
     titles: w.tabs.map((t) => t.label?.label || t.title), folders: [...new Set(w.tabs.map((t) => t.cwd))],
     file: fileFor(w.name),
-    sessions: w.tabs.map((t) => ({ title: t.label?.label || t.title, log: t.sessionId ? path.join(projectDirFor(t.cwd), `${t.sessionId}.jsonl`) : '' })),
+    sessions: w.tabs.map((t) => ({ title: t.label?.label || t.title, log: !t.sessionId ? '' : t.agent === 'agy' ? agyTranscript(t.sessionId) : path.join(projectDirFor(t.cwd), `${t.sessionId}.jsonl`) })),
     covered: SAFETY_NAME.test(w.name) && w.tabs.every((t) => !t.sessionId || owned.has(t.sessionId)) }))
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }

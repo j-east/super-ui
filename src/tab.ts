@@ -1,16 +1,22 @@
-// One tab = one login shell in a pty, plus claude detection, transcript following,
-// attention alerts, and optional lunatic mode (auto-pick option 1 on prompts).
+// One tab = one login shell in a pty, plus agent detection (Claude Code, or Antigravity's `agy`),
+// transcript following, attention alerts, and optional lunatic mode (auto-pick option 1 on prompts).
+// Names here say "claude" from when it was the only agent: `claudeRunning` means an agent is running.
 import path from 'node:path';
 import { PtySession } from './session.js';
 import { WIN, CLEAR_LINE, shellCommand } from './platform.js';
-import { ProcWatch } from './procwatch.js';
+import { ProcWatch, type AgentKind } from './procwatch.js';
+import { AgyLocator, agyParser, agyIdOf } from './agy.js';
+import { agyConnected, agyRefresh } from './agyplugin.js';
+import { projectRoot } from './registrar.js';
 import { Screen, type Dialog } from './screen.js';
-import { isTrusted, rememberTrust } from './prefs.js';
+import { isOwnFolder, isTrusted, rememberTrust } from './prefs.js';
 import { cachedLabel, maybeLabel, type Label } from './labeler.js';
 import { TranscriptFollower, projectDirFor, resumedSessionId, sessionIdForPid, findTranscript, type Entry } from './transcript.js';
 
 export type Emit = (msg: Record<string, unknown>) => void;
 
+const OWN_FOLDER_NOTE = 'This folder was made by the app for its Steward. It holds only the Steward\'s own notes, not your project. ' +
+  'Say yes this once and the app will answer this question for its own folders from now on.';
 const BUSY_WINDOW = 1200;     // output within this many ms = "working"
 const MIN_BUSY_FOR_ALERT = 1500;
 const LUNATIC_QUIET = 800;     // screen must be still this long before auto-answering
@@ -23,6 +29,9 @@ export class Tab {
   private watch: ProcWatch;
   private screen = new Screen(120, 30);
   private follower: TranscriptFollower | null = null;
+  private agy: AgyLocator | null = null;   // set while this tab's agent is Antigravity
+  /** The agent this tab runs, or last ran: it says how to read the transcript and how to resume. */
+  agent: AgentKind = 'claude';
   private shellCwd: string;
   private timer: NodeJS.Timeout;
   private lastInputAt = 0;
@@ -73,8 +82,11 @@ export class Tab {
       claudeStart: (p) => {
         if (this.disposed) return;
         this.follower?.stop();
+        this.agent = p.kind;
+        this.agy = p.kind === 'agy' ? new AgyLocator(p.pid, p.cwd, p.args, p.startedAt - 3000) : null;
+        if (this.agy) agyRefresh(projectRoot(p.cwd)); // a project you connected: keep its plugin current
         const dir = projectDirFor(p.cwd);
-        this.follower = new TranscriptFollower(dir, p.startedAt - 3000, {
+        const events = {
           reset: (file: string, entries: Entry[]) => {
             this.emit({ type: 'transcript-reset', file: path.basename(file), entries });
             setTimeout(() => this.relabel(), 1500); // after the session id settles
@@ -87,10 +99,12 @@ export class Tab {
             this.liveArmed = true;
           },
           queue: (items: string[]) => this.emit({ type: 'queue', items }),
-        }, resumedSessionId(dir, p.args), () => {
-          const id = sessionIdForPid(p.pid);
-          return id ? { file: findTranscript(id, dir) } : null;
-        });
+        };
+        this.follower = this.agy ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.agy.locate, agyParser)
+          : new TranscriptFollower(dir, p.startedAt - 3000, events, resumedSessionId(dir, p.args), () => {
+            const id = sessionIdForPid(p.pid);
+            return id ? { file: findTranscript(id, dir) } : null;
+          });
         this.emit({ type: 'transcript-reset', file: null, entries: [] });
         this.setLabel(null);
         this.liveArmed = false; // Claude Code's startup banner isn't work in progress
@@ -136,7 +150,7 @@ export class Tab {
   setLunatic(on: boolean): void { this.lunatic = on; this.lastSig = ''; this.emit({ type: 'lunatic', on }); }
   /** Deliver queued messages now instead of at Claude's next break (Claude Code's own ctrl+x ctrl+s). */
   sendQueuedNow(): void {
-    if (this.watch.current() && this.follower?.snapshot().queue.length) this.input('\x18\x13');
+    if (this.watch.current()?.kind === 'claude' && this.follower?.snapshot().queue.length) this.input('\x18\x13');
   }
 
   /** Type a command at the shell prompt (clearing anything half-typed first). Only when claude isn't running. */
@@ -187,9 +201,10 @@ export class Tab {
     // Claude Code's own record for the running process is authoritative, once it has a transcript
     // (a session with no messages yet can't be resumed).
     const c = this.watch.current();
+    const f = this.follower?.snapshot().file;
+    if (this.agent === 'agy') return (c ? this.agy?.current() : null) ?? (f ? agyIdOf(f) : null);
     const live = c ? sessionIdForPid(c.pid) : null;
     if (live && findTranscript(live)) return live;
-    const f = this.follower?.snapshot().file;
     return f ? path.basename(f, '.jsonl') : null;
   }
   /** Same summary line the UI shows: AI title, else one you set, else your first message. */
@@ -205,6 +220,11 @@ export class Tab {
 
   private setDialog(d: Dialog | null): void {
     if ((d?.sig ?? null) === (this.dialog?.sig ?? null)) return;
+    // The first time Claude Code asks about one of the app's own folders: say what it is and that this is the only time.
+    if (d && this.watch.current()?.kind === 'claude' && d.options.some((o) => /^Yes, I trust/i.test(o.label))) {
+      const cwd = this.watch.current()!.cwd;
+      if (isOwnFolder(cwd) && !isTrusted(cwd)) d.note = OWN_FOLDER_NOTE;
+    }
     this.dialog = d;
     this.emit({ type: 'dialog', dialog: d });
     this.trust(d);
@@ -216,7 +236,10 @@ export class Tab {
    * (no exits Claude), and tick() remembers the folder.
    */
   private trust(d: Dialog | null): void {
-    const yes = d ? d.options.findIndex((o) => /^Yes, I trust/i.test(o.label)) : -1;
+    // Claude Code only: Antigravity keeps its own list of trusted folders in its global settings, and
+    // answering for you would add to that list. This app does not cause edits to global settings.
+    const claude = this.watch.current()?.kind === 'claude';
+    const yes = d && claude ? d.options.findIndex((o) => /^Yes, I trust/i.test(o.label)) : -1;
     const cwd = this.watch.current()?.cwd ?? '';
     if (d && yes >= 0 && cwd) {
       this.trustGoneAt = 0;
@@ -225,17 +248,18 @@ export class Tab {
       if (d.sig === this.trustSig) return; // answered already; wait for it to go
       this.trustSig = d.sig;
       const keys = Screen.keysFor(d, yes);
-      if (keys) { this.input(keys); this.emit({ type: 'trust-auto', cwd }); }
+      if (keys) { this.input(keys); this.emit({ type: 'trust-auto', cwd, own: isOwnFolder(cwd) }); }
     } else if (this.trustAsked && !this.trustGoneAt) this.trustGoneAt = Date.now();
   }
 
   /** Pick a row of the dialog on screen. `sig` must match what is showing now, so a stale click does nothing. */
   pickDialog(index: number, sig: string): void {
-    const d = this.watch.current() ? this.screen.dialog() : null;
+    const d = this.watch.current() ? this.readDialog() : null;
     if (!d || d.sig !== sig) { this.setDialog(d); return; }
     const keys = Screen.keysFor(d, index);
     if (keys) this.input(keys);
   }
+  private readDialog(): Dialog | null { return this.screen.dialog(this.watch.current()?.kind === 'agy'); }
   /** Esc: dismiss the dialog. */
   cancelDialog(sig: string): void { if (this.dialog?.sig === sig) this.input('\x1b'); }
 
@@ -268,6 +292,10 @@ export class Tab {
     if (!c || !this.sessionId || !this.follower) return null;
     return { tab: this.id, label: this.label?.label ?? this.title, cwd: c.cwd, state: this.dialog ? 'waiting' : this.busy ? 'working' : 'idle',
       idleMin: Math.round((Date.now() - this.idleSince) / 60_000), entries: this.follower.snapshot().entries };
+  }
+  /** How many of your messages containing `text` are in this session's conversation log (in the log means it was sent). */
+  heard(text: string): number {
+    return this.follower?.snapshot().entries.filter((e) => e.kind === 'user' && e.text.includes(text)).length ?? 0;
   }
   /** Put text in Claude's input box without sending it (you read it and press Enter). */
   draft(text: string): void { if (this.watch.current()) this.input(text.replace(/[\r\n]+/g, ' ')); }
@@ -304,7 +332,8 @@ export class Tab {
   private liveText(): string {
     let cur = this.screen.liveLines(200);
     let p = -1;
-    for (let i = cur.length - 1; i >= 0; i--) if (/^\s*❯\s\S/.test(cur[i]!)) { p = i; break; }
+    const echo = this.agent === 'agy' ? /^\s*>\s\S/ : /^\s*❯\s\S/; // how the agent shows your message back
+    for (let i = cur.length - 1; i >= 0; i--) if (echo.test(cur[i]!)) { p = i; break; }
     if (p >= 0) {
       let j = p + 1;
       while (j < cur.length && /^\s{2,}\S/.test(cur[j]!)) j++; // the message's wrapped lines
@@ -328,8 +357,13 @@ export class Tab {
 
   private modeFields() {
     const c = this.watch.current();
-    return c ? { mode: 'claude', cwd: c.cwd } : { mode: 'shell', cwd: this.shellCwd };
+    // `mode: 'claude'` is "an agent is running"; `agent` says which.
+    // `linked`: an Antigravity tab whose project has the Registrar plugin (see agyplugin.ts).
+    const linked = this.agent === 'agy' && agyConnected(projectRoot(c?.cwd ?? this.shellCwd));
+    return c ? { mode: 'claude', agent: c.kind, linked, cwd: c.cwd } : { mode: 'shell', agent: this.agent, linked, cwd: this.shellCwd };
   }
+  /** Tell the page again what this tab runs (after its project was connected or disconnected). */
+  refreshMode(): void { this.emit(this.modeMsg()); }
   private modeMsg() { return { type: 'mode', ...this.modeFields() }; }
 
   private tick(): void {
@@ -341,12 +375,12 @@ export class Tab {
     // The dialog on screen, re-read once the screen has settled after new output.
     if (this.shell.lastOutputAt !== this.dialogAt && quietFor >= 250) {
       this.dialogAt = this.shell.lastOutputAt;
-      this.setDialog(claude ? this.screen.dialog() : null);
+      this.setDialog(claude ? this.readDialog() : null);
     } else if (this.dialog && quietFor < 250 && now - this.dialogChecked >= 400) {
       // Answered, and Claude went straight back to work: its spinner keeps the screen from ever
       // settling, so look anyway. Only to take a gone dialog away; a new one waits for a settled screen.
       this.dialogChecked = now;
-      if (!claude || !this.screen.dialog()) this.setDialog(null);
+      if (!claude || !this.readDialog()) this.setDialog(null);
     }
     if (this.trustAsked && (!claude || (this.trustGoneAt && now - this.trustGoneAt >= 3000))) {
       if (claude && this.watch.current()!.cwd === this.trustAsked) rememberTrust(this.trustAsked);
@@ -384,7 +418,9 @@ export class Tab {
 
     if (this.pendingIdle && quietFor >= BUSY_WINDOW) {
       this.pendingIdle = false;
-      this.emit({ type: 'attention', reason: prompt ? 'input' : 'finished', label: prompt?.label ?? null });
+      // A question on screen (a numbered prompt, or any dialog: Antigravity's are read only as dialogs) is "needs you".
+      const asking = prompt?.label ?? this.dialog?.options.find((o) => o.current)?.label ?? null;
+      this.emit({ type: 'attention', reason: prompt || this.dialog ? 'input' : 'finished', label: asking });
     }
   }
 }
