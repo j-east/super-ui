@@ -82,6 +82,28 @@ body:not(.side-collapsed) #bar-title { display: none; }
 /* terminal */
 .term-pane { flex: 0 0 var(--term-h); position: relative; overflow: hidden; background: var(--code); }
 .term-host { position: absolute; left: 8px; right: 0; bottom: 4px; }
+/* The text box that stands in for the agent's own input box (tabview.js). It covers that box; the agent's footer shows under it. */
+.composer { position: absolute; left: 0; right: 0; z-index: 2; box-sizing: border-box; display: flex; align-items: flex-end;
+  padding: 6px 10px 4px; background: var(--code); }
+.composer[hidden] { display: none; }
+.composer textarea { flex: 1; min-width: 0; box-sizing: border-box; resize: none; outline: none; overflow-y: auto;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; color: var(--text);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; }
+.composer textarea:focus { border-color: var(--accent); }
+.composer textarea::placeholder { color: var(--muted); opacity: .8; }
+.send-to { position: relative; margin: 0 0 3px 8px; }
+.send-to-btn { border: 1px solid var(--line); background: none; border-radius: 8px; padding: 4px 10px;
+  font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.send-to-btn:hover { color: var(--accent); border-color: var(--accent); }
+.send-to-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; min-width: 190px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+.send-to-menu[hidden] { display: none; }
+.send-to-menu button { border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: 6px; font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; }
+.send-to-menu button:hover { background: var(--user); }
+.send-to-menu .if-agy, .send-to-menu .if-codex, .send-to-menu .if-grokbot { display: none; }
+body.has-agy .send-to-menu .if-agy, body.has-codex .send-to-menu .if-codex, body.has-grokbot .send-to-menu .if-grokbot { display: block; }
+.compose-toggle { border: 1px solid var(--line); background: none; border-radius: 6px; padding: 1px 8px; cursor: pointer; font-size: 12px; color: var(--muted); }
+.compose-toggle.on { color: var(--accent); border-color: var(--accent); }
 
 /* transcript entries */
 .msg { margin: 18px 0; }
@@ -96,6 +118,7 @@ body:not(.side-collapsed) #bar-title { display: none; }
 .assistant h1 { font-size: 1.4em; } .assistant h2 { font-size: 1.2em; } .assistant h3 { font-size: 1.05em; }
 .assistant a { color: var(--accent); }
 .assistant code { font: 13px ui-monospace, Menlo, monospace; background: var(--code); padding: 1px 5px; border-radius: 4px; }
+.assistant :not(pre) > code { color: var(--inline, inherit); }
 .assistant pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
 .assistant pre code, .assistant pre code.hljs { padding: 0; background: none; }
 .assistant pre.plain { white-space: pre-wrap; word-break: break-word; overflow-x: visible; }
@@ -512,7 +535,7 @@ body.side-collapsed #later { display: none; }
 #steward-dock[hidden] { display: none; }
 #steward-dock.kb { box-shadow: inset 2px 0 0 var(--accent); }
 #steward-dock .pane { flex: 1 1 auto; min-height: 0; }
-#steward-dock .pane-head, #steward-dock .lunatic, #steward-dock .where { display: none; }
+#steward-dock .pane-head, #steward-dock .lunatic, #steward-dock .compose-toggle, #steward-dock .where { display: none; }
 #steward-dock .log { padding: 18px 16px 28px; }
 .dock-head { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 12px;
   background: var(--panel); border-bottom: 1px solid var(--line); font-size: 13px; }

@@ -1,4 +1,4 @@
-// Claude Code Super UI: Electron host (the Windows app; also runs on macOS for testing).
+// Super UI: Electron host (the Windows app; also runs on macOS for testing).
 // Does what native/main.swift does on the Mac: starts the Node server (build/server.js) as a child
 // process, shows each window's UI, and provides menus, notifications, folder dialogs and quit warnings.
 const { app, BrowserWindow, Menu, Notification, dialog, shell, screen, ipcMain, powerMonitor } = require('electron');
@@ -8,10 +8,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const NAME = 'Claude Code Super UI';
+const NAME = 'Super UI';
 const MAC = process.platform === 'darwin';
 const SERVER = path.join(__dirname, '..', 'build', 'server.js');
 app.setName(NAME);
+// The app was first called "Claude Code Super UI". Its window settings (theme, pane sizes) live in a
+// folder named after the app, so keep using the old folder where there is one.
+try {
+  const old = path.join(app.getPath('appData'), 'Claude Code Super UI');
+  if (fs.existsSync(old)) app.setPath('userData', old);
+} catch { /* a fresh folder under the new name is fine */ }
 if (process.platform === 'win32') app.setAppUserModelId('world.pathwriter.claude-super-ui'); // notifications need it
 
 // ---------- server child process ----------

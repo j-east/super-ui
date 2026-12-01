@@ -18,7 +18,9 @@ export interface Agent {
 export const AGENTS: Record<AgentKind, Agent> = {
   claude: { name: 'Claude', command: 'claude', continueCmd: 'claude -c', resume: (id) => `claude --resume ${id}` },
   agy: { name: 'Antigravity', command: 'agy', continueCmd: 'agy -c', resume: (id) => `agy --conversation ${id}` },
+  // Experimental: see codex.ts.
+  codex: { name: 'Codex', command: 'codex', continueCmd: 'codex resume --last', resume: (id) => `codex resume ${id}` },
 };
 
 /** A saved or requested agent name, as a kind. Anything unknown is Claude (files can be edited by hand). */
-export const agentOf = (x: unknown): AgentKind => (x === 'agy' || x === 'antigravity' ? 'agy' : 'claude');
+export const agentOf = (x: unknown): AgentKind => (x === 'agy' || x === 'antigravity' ? 'agy' : x === 'codex' ? 'codex' : 'claude');

@@ -117,6 +117,14 @@ export const THEMES = {
     term: { background: '#1e1f1c', foreground: '#f8f8f2', cursor: '#f8f8f0', selectionBackground: '#49483e',
       ...ansi('#272822 #f92672 #a6e22e #e6db74 #66d9ef #ae81ff #a1efe4 #f8f8f2 #75715e #f92672 #a6e22e #e6db74 #66d9ef #ae81ff #a1efe4 #f9f8f5') },
   },
+  // Monokai exactly, except the accent: sky blue, so headings and links differ from "ok" green.
+  'super-ui': {
+    label: 'Super UI', dark: true,
+    ui: { bg: '#272822', panel: '#1e1f1c', text: '#f8f8f2', muted: '#a59f85', line: '#3e3d32',
+      accent: '#8cb4ff', user: '#34352d', code: '#1e1f1c', ok: '#a6e22e', err: '#f92672' },
+    term: { background: '#1e1f1c', foreground: '#f8f8f2', cursor: '#f8f8f0', selectionBackground: '#49483e',
+      ...ansi('#272822 #f92672 #a6e22e #e6db74 #66d9ef #ae81ff #a1efe4 #f8f8f2 #75715e #f92672 #a6e22e #e6db74 #66d9ef #ae81ff #a1efe4 #f9f8f5') },
+  },
   everforest: {
     label: 'Everforest', dark: true,
     ui: { bg: '#2d353b', panel: '#232a2e', text: '#d3c6aa', muted: '#9da9a0', line: '#3d484d',
@@ -175,12 +183,14 @@ export const THEMES = {
   },
 };
 
-export const DEFAULT_THEME = 'midnight';
+export const DEFAULT_THEME = 'super-ui';
 
 export function applyTheme(name, terms) {
   const t = THEMES[name] ?? THEMES[DEFAULT_THEME];
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries(t.ui)) root.setProperty(`--${k}`, v);
+  // Inline code (file names, commands) takes the blue Claude Code itself prints them in, which is the same in every terminal theme.
+  root.setProperty('--inline', t.dark ? '#b1b9f9' : '#5769f7');
   document.documentElement.dataset.mode = t.dark ? 'dark' : 'light';
   document.getElementById('hljs-css').href = t.dark ? '/vendor/hljs-dark.css' : '/vendor/hljs-light.css';
   for (const term of terms) term.options.theme = t.term;

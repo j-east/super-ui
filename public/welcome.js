@@ -48,7 +48,7 @@ export function welcomeEl(view) {
   const icon = h('img', 'wl-icon');
   icon.src = '/icon.png'; icon.alt = '';
   const titles = h('div', 'wl-titles-box');
-  titles.append(h('h1', null, 'Claude Code Super UI'), h('p', 'wl-tag', 'The conversation up top. The real terminal below.'));
+  titles.append(h('h1', null, 'Super UI'), h('p', 'wl-tag', 'The conversation up top. The real terminal below.'));
   head.append(icon, titles);
   root.append(head);
 
@@ -75,6 +75,7 @@ export function welcomeEl(view) {
   main.append(
     btn(missing ? '' : 'primary', '✳ Launch Claude', 'runs claude here', () => act({ type: 'launch', kind: 'new', agent: 'claude' })),
     ...(info?.antigravity ? [btn('', '◆ Launch Antigravity', 'runs agy here', () => act({ type: 'launch', kind: 'new', agent: 'agy' }))] : []),
+    ...(info?.codex ? [btn('', '⬡ Launch Codex', 'runs codex here (experimental)', () => act({ type: 'launch', kind: 'new', agent: 'codex' }))] : []),
     btn('', 'Choose folder…', 'runs cd for you', () => view.send({ type: 'choose-folder' })),
     btn('', 'Resume…', 'pick an old session', () => act({ type: 'launch', kind: 'resume' })));
   root.append(main);

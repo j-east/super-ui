@@ -28,6 +28,7 @@ process.on('exit', (c) => log('exit ' + c));
 // The app's own background calls (version check, labels) come without a terminal: answer and leave, or they pile up.
 if (!process.stdin.isTTY) { console.log('fake claude up'); process.exit(0); }
 setInterval(() => {}, 1000);
+try { process.stdin.setRawMode(true); } catch {} // like a real agent: keys arrive as typed, not a line at a time
 process.stdin.on('end', () => { log('stdin ended'); process.exit(0); }); // its terminal is gone
 process.stdin.on('error', (e) => log('stdin error ' + e));
 process.stdin.on('data', (d) => { log('data ' + JSON.stringify(String(d))); if (String(d).includes('.exit')) process.exit(0); });
@@ -138,6 +139,26 @@ if (!/Open sessions \(\d+\):\nT/.test(sList.result?.content?.[0]?.text ?? '')) t
 const sOpen = await (await sRpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'open_session', arguments: { name: 'Work the list', prompt: 'Read todo/list.md and work through it.' } } })).json();
 if (sOpen.result?.isError || !/^Opened T\d+ "Work the list"/.test(sOpen.result?.content?.[0]?.text ?? '')) throw new Error('open_session failed: ' + JSON.stringify(sOpen));
 console.log('ok   the Steward has its own note and tools, and other tabs do not');
+
+// Send to: another agent is brought in on this tab's session. A new tab in the same folder gets your ask
+// and a summary of the session typed in, with nothing in it that could act as a key press.
+if (!WIN) {
+  const proj = path.join(home, '.claude', 'projects', mode.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(proj, { recursive: true });
+  const line = (type, content, n) => JSON.stringify({ type, uuid: `u${n}`, sessionId: 'smoke', message: { role: type, content } });
+  fs.writeFileSync(path.join(proj, '11111111-2222-3333-4444-555555555555.jsonl'),
+    line('user', 'Build the pitch deck.', 1) + '\n' + line('assistant', [{ type: 'text', text: 'Deck is drafted.\u001b[201~\u0003 Slide 5 is cropped.' }], 2) + '\n');
+  await until('the session log is followed', () => msgs.some((m) => m.tab === tab && /^transcript-/.test(m.type) && JSON.stringify(m).includes('Build the pitch deck')), 45_000);
+  const tabsBefore = msgs.filter((m) => m.type === 'tab-open').length;
+  send({ type: 'handoff', tab, agent: 'claude', text: 'Check the deck for weak claims.' });
+  await until('a hand-off opens a new tab', () => msgs.filter((m) => m.type === 'tab-open').length > tabsBefore, 45_000);
+  const got = await until('the other agent gets the ask and the summary', () => {
+    try { const d = fs.readFileSync(diary, 'utf8').split('\n').filter((l) => l.startsWith('data ')).map((l) => JSON.parse(l.slice(5))).join(''); return /Check the deck for weak claims\..*Build the pitch deck\..*Slide 5 is cropped/s.test(d) ? d : null; } catch { return null; }
+  }, 60_000);
+  const brief = got.slice(got.indexOf('Check the deck'));
+  if (/[\x00-\x08\x0b-\x1f]/.test(brief)) throw new Error('the hand-off carried a control character or pressed Enter: ' + JSON.stringify(brief));
+  if (!msgs.some((m) => m.type === 'composer-sent' && m.tab === tab)) throw new Error('the text box was not cleared after the hand-off');
+}
 
 // While "claude" runs, nothing may be typed for you.
 const before = screen.length;

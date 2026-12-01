@@ -9,8 +9,8 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-/** Which agent a tab is running: Claude Code, or Google Antigravity's CLI (`agy`). */
-export type AgentKind = 'claude' | 'agy';
+/** Which agent a tab is running: Claude Code, Google Antigravity's CLI (`agy`) or OpenAI's Codex CLI (`codex`, experimental). */
+export type AgentKind = 'claude' | 'agy' | 'codex';
 /** The agent running in a tab's shell (the name is from when Claude Code was the only one). */
 export interface ClaudeProc { pid: number; cwd: string; startedAt: number; args: string; kind: AgentKind }
 
@@ -111,7 +111,15 @@ function isAgy(p: Proc): boolean {
   const a0 = p.args.trim().split(/\s+/)[0] ?? '';
   return a0.slice(a0.lastIndexOf('/') + 1) === 'agy';
 }
-const isAgent = (p: Proc) => isClaude(p) || isAgy(p);
+/** Is this process the Codex CLI? `codex …`, or `node …/codex(.js) …` (npm install starts it that way). */
+function isCodex(p: Proc): boolean {
+  if (WIN) return p.name === 'codex.exe' || (p.name === 'node.exe' && /[\\/]codex(\.js)?(["\s]|$)/i.test(p.args));
+  const [a0 = '', a1 = ''] = p.args.trim().split(/\s+/);
+  const base = (x: string) => x.slice(x.lastIndexOf('/') + 1);
+  return base(a0) === 'codex' || (base(a0) === 'node' && /^codex(\.js)?$/.test(base(a1)));
+}
+const kindOf = (p: Proc): AgentKind => (isAgy(p) ? 'agy' : isCodex(p) ? 'codex' : 'claude');
+const isAgent = (p: Proc) => isClaude(p) || isAgy(p) || isCodex(p);
 const SAFETY_POLL = 10_000; // look anyway this often, in case a change printed nothing
 
 // One listing shared by every tab that asks within the same moment (it lists every process on the machine).
@@ -213,7 +221,7 @@ export class ProcWatch {
         const child = found.find((p) => sessionCwd(p.pid)) ?? (found.length === 1 || ++this.tries > 6 ? found[0]! : null);
         const cwd = !child ? null : WIN ? sessionCwd(child.pid) ?? this.lastCwd : await lsofCwd(child.pid);
         if (this.stopped) return;
-        if (child && cwd) { this.tries = 0; this.claude = { pid: child.pid, cwd, startedAt: Date.now(), args: child.args, kind: isAgy(child) ? 'agy' : 'claude' }; this.ev.claudeStart(this.claude); }
+        if (child && cwd) { this.tries = 0; this.claude = { pid: child.pid, cwd, startedAt: Date.now(), args: child.args, kind: kindOf(child) }; this.ev.claudeStart(this.claude); }
         else this.checkedAt = 0; // just starting; retry next tick
       } else if (!WIN) {
         this.tries = 0;

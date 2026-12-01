@@ -1,4 +1,4 @@
-// claude-pane ("Claude Code Super UI"): tabs of login shells in ptys, served as a local
+// claude-pane ("Super UI"): tabs of login shells in ptys, served as a local
 // split-pane UI. When you start `claude` in a tab, its transcript renders on top.
 // Each UI window (?w=<id>) owns its own tabs. Hosted by the native app (CLAUDE_PANE_APP=1)
 // or standalone with a Chrome app window. Usage: claude-pane [claude args...]
@@ -18,10 +18,12 @@ import { WIN, DATA_DIR, INSTALL_CLAUDE, shq, cdCommand } from './platform.js';
 import { stopProcHelper, type AgentKind } from './procwatch.js';
 import { AGENTS, agentOf } from './agents.js';
 import { agyEntries } from './agy.js';
+import { codexEntries } from './codex.js';
+import { openInGrokBot } from './grokbot.js';
 import { agyConnect, agyDisconnect } from './agyplugin.js';
 import { clearRecordTool, forgetTab, handleNotes, handleRecordTool, recordToolEnv, type LaneRequest } from './recordtool.js';
 import { projectRoot, recordText, initRegistrar, registrarMsg, poke as pokeRegistrar, runNow as runRegistrar, setOn as setRegistrarOn, forgetDecision, closeFlag, takeNotes, dropNote } from './registrar.js';
-import { scheduling, setScheduling } from './prefs.js';
+import { scheduling, setScheduling, grokbotAgent } from './prefs.js';
 import { findSessions } from './findsession.js';
 import { sessionText } from './steward.js';
 import { findTranscript, parseLine, type Entry } from './transcript.js';
@@ -338,7 +340,7 @@ function cdTo(tab: Tab, dir: string, launch: boolean, agent: AgentKind = 'claude
  */
 function openLane(from: string, r: LaneRequest): { text: string; isError?: boolean } {
   const parent = tabs.get(from);
-  if (!parent) return { text: 'This tab is no longer open in Claude Code Super UI.', isError: true };
+  if (!parent) return { text: 'This tab is no longer open in Super UI.', isError: true };
   const mates = [...tabs.values()].filter((t) => t.group === parent.group && t.windowId === parent.windowId);
   let tab = mates.find((t) => t.lane === r.lane && t.claudeRunning && t !== parent);
   const existing = !!tab;
@@ -356,6 +358,15 @@ function openLane(from: string, r: LaneRequest): { text: string; isError?: boole
 }
 
 /** Type `prompt` into a tab's Claude input box (unsent) once Claude is up and showing it, not a question such as "trust this folder?". */
+/** What another agent is told when it is brought in on a tab's session: your ask, then where the session stands. */
+function handoffBrief(from: Tab, ask: string): string {
+  const input = from.registrarInput();
+  if (!input) return ask;
+  return `${ask || 'Take a second look at the work described below and tell me what you would change. Do not edit anything yet.'}\n\n`
+    + `Background: this was handed over from a ${AGENTS[from.agent].name} session in this folder. The files it mentions are here; read them yourself. Where that session stands:\n\n`
+    + sessionText(input.label, input.entries);
+}
+
 function draftWhenReady(tab: Tab, prompt: string | (() => string | null), alreadyUp = false, send = false, gaveUp?: () => void): void {
   let tries = 0, ready = alreadyUp ? 3 : 0;
   const timer = setInterval(() => {
@@ -526,8 +537,8 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
     }
     const it = laterFor(ws).find((i) => `C${i.id}` === handle);
     if (!it) return err(`No session ${handle}. Call list_sessions for the current handles.`);
-    const file = it.agent === 'agy' ? null : findTranscript(it.sessionId);
-    let entries: Entry[] = it.agent === 'agy' ? agyEntries(it.sessionId) : [];
+    const file = it.agent === 'agy' || it.agent === 'codex' ? null : findTranscript(it.sessionId);
+    let entries: Entry[] = it.agent === 'agy' ? agyEntries(it.sessionId) : it.agent === 'codex' ? codexEntries(it.sessionId) : [];
     try { if (file) entries = fs.readFileSync(file, 'utf8').split('\n').flatMap(parseLine); } catch { /* unreadable */ }
     return { text: `${sessionText(it.label, entries)}\n\nState: closed${it.outcome ? `\nDigest: ${it.outcome}` : ''}${(it.loose ?? []).map((l) => `\nLoose end: ${l}`).join('')}` };
   }
@@ -844,6 +855,25 @@ server.on('upgrade', (req, sock, head) => {
       if (m.type === 'reveal') { toWindow(tab.windowId, { type: 'focus-tab', tab: tab.id, raise: true }); return; }
       if (tab.windowId !== win) return;
       if (m.type === 'input' && typeof m.data === 'string') tab.input(m.data);
+      else if (m.type === 'compose' && typeof m.text === 'string') tab.compose(m.text.slice(0, 200_000));
+      else if (m.type === 'grokbot' && typeof m.text === 'string') {
+        const out = openInGrokBot(m.text, grokbotAgent());
+        send(ws, { type: 'toast', text: out.isError ? out.text : 'Grok Bot is open with your text typed in. Send it there.' });
+        if (!out.isError) send(ws, { type: 'composer-sent', tab: tab.id });
+      }
+      else if (m.type === 'handoff' && typeof m.text === 'string') {
+        // Bring another agent in on this session's work: a new tab in the same folder, with your ask and
+        // a summary of this session typed in, not sent.
+        const brief = handoffBrief(tab, m.text.trim().slice(0, 4000));
+        if (!brief) { send(ws, { type: 'toast', text: 'Type what you want the other agent to do first.' }); return; }
+        if (windowTabs(win).length >= 30) { send(ws, { type: 'toast', text: 'This window already has 30 tabs. Close some first.' }); return; }
+        const next = openTab(win, tab.registrarInput()?.cwd ?? tab.cwd);
+        next.agent = agentOf(m.agent);
+        void next.typeCommand(AGENTS[next.agent].command, 20_000);
+        draftWhenReady(next, () => { next.paste(brief); return null; }); // pasted here so its line breaks are kept
+        toWindow(win, { type: 'focus-tab', tab: next.id });
+        send(ws, { type: 'composer-sent', tab: tab.id });
+      }
       else if (m.type === 'resize') tab.resize(m.cols | 0, m.rows | 0);
       else if (m.type === 'choose-folder') {
         // The Electron host has its own folder dialog; the Mac app and a plain browser use AppleScript's.

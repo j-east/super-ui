@@ -34,6 +34,7 @@ export class Pane {
       <main class="transcript"></main>
       <div class="divider" title="Drag to resize · double-click: auto-fit (Claude tabs) or collapse/restore">
         <span class="dot"></span><span class="status">connecting…</span><span class="where"></span>
+        <button class="compose-toggle" title="A text box for writing your message: click to place the cursor, Shift+Enter for a new line. Off: type straight into the terminal.">✎ Text box</button>
         <button class="lunatic" title="Auto-pick option 1 on Claude's prompts in this tab">🌀 Lunatic</button>
       </div>
       <section class="term-pane"></section>`;
@@ -56,6 +57,15 @@ export class Pane {
       else send({ type: 'launch', tab: this.view.id, kind: act });
     });
 
+    this.composeBtn = q('.compose-toggle');
+    this.composeBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+    this.composeBtn.addEventListener('dblclick', (e) => e.stopPropagation());
+    this.composeBtn.onclick = () => {
+      localStorage.setItem('composer', localStorage.getItem('composer') === '0' ? '1' : '0');
+      document.dispatchEvent(new Event('composer-pref'));
+    };
+    this.onPref = () => { this.view?.updateComposer(); if (this.view) this.update(); };
+    document.addEventListener('composer-pref', this.onPref);
     this.lunaticBtn.addEventListener('mousedown', (e) => e.stopPropagation());
     this.lunaticBtn.onclick = () => {
       if (!this.view) return;
@@ -69,23 +79,23 @@ export class Pane {
     this.restoreH = savedH > 0 ? savedH : 260;
     this.setTermH(this.termH, false);
     this.dividerEl.addEventListener('mousedown', (e) => {
-      if (e.target === this.lunaticBtn) return;
+      if (e.target === this.lunaticBtn || e.target === this.composeBtn) return;
       e.preventDefault();
       const bottom = this.el.getBoundingClientRect().bottom;
       const move = (ev) => { setAutoFit(false); this.setTermH(bottom - ev.clientY - this.dividerEl.offsetHeight / 2); };
       const up = () => {
         window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
         if (this.termH > 0) this.restoreH = this.termH;
-        this.view?.term.focus();
+        this.view?.focusInput();
       };
       window.addEventListener('mousemove', move);
       window.addEventListener('mouseup', up);
     });
     this.dividerEl.addEventListener('dblclick', (e) => {
-      if (e.target === this.lunaticBtn) return;
-      if (this.view?.mode === 'claude' && !autoFitOn()) { setAutoFit(true); this.autoSnap(); this.view.term.focus(); return; }
+      if (e.target === this.lunaticBtn || e.target === this.composeBtn) return;
+      if (this.view?.mode === 'claude' && !autoFitOn()) { setAutoFit(true); this.autoSnap(); this.view.focusInput(); return; }
       if (this.termH > 0) { this.restoreH = this.termH; this.setTermH(0); } else this.setTermH(this.restoreH);
-      this.view?.term.focus();
+      this.view?.focusInput();
     });
     this.ro = new ResizeObserver(() => requestAnimationFrame(() => this.view?.layout()));
     this.ro.observe(this.termEl);
@@ -103,7 +113,7 @@ export class Pane {
   autoSnap() {
     const v = this.view;
     if (!autoFitOn() || !v || v.mode !== 'claude' || !v.snapRows) return;
-    const px = Math.ceil(v.snapRows * v.cellH()) + 10;
+    const px = v.composing ? Math.ceil(v.composerNeeds()) : Math.ceil(v.snapRows * v.cellH()) + 10;
     if (Math.abs(px - this.termH) > 2) this.setTermH(px, false);
   }
 
@@ -141,7 +151,9 @@ export class Pane {
       : v.busy ? 'Working…' : 'Ready';
     this.launchBtn.textContent = `Launch ${v.agentName}`;
     // Lunatic mode reads Claude Code's prompts; Antigravity has its own auto mode (shift+tab).
-    this.lunaticBtn.hidden = v.mode === 'claude' && v.agent === 'agy';
+    this.lunaticBtn.hidden = v.mode === 'claude' && v.agent !== 'claude';
+    this.composeBtn.hidden = v.mode !== 'claude';
+    this.composeBtn.classList.toggle('on', localStorage.getItem('composer') !== '0');
     this.lunaticBtn.classList.toggle('on', v.lunatic);
     this.lunaticBtn.textContent = v.lunatic ? '🌀 Lunatic ON' : '🌀 Lunatic';
     // A shell needs its full 12-row terminal visible to navigate; shorter panes clip the prompt off the top.
@@ -149,5 +161,5 @@ export class Pane {
     this.autoSnap();
   }
 
-  dispose() { this.ro.disconnect(); this.el.remove(); }
+  dispose() { this.ro.disconnect(); document.removeEventListener('composer-pref', this.onPref); this.el.remove(); }
 }

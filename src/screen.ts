@@ -3,8 +3,11 @@
 import headless from '@xterm/headless';
 import serialize from '@xterm/addon-serialize';
 
-const QUEUED = /^\s*❯\s/; // a queued message line above the input box
-const SEND_NOW_HINT = /ctrl\+x ctrl\+s to send now/;
+// A queued message line above the input box, and the hint that ends the list. Claude Code: "❯ text" lines,
+// then "ctrl+x ctrl+s to send now". Antigravity: "▸ text (alt+m to send immediately)".
+const QUEUED = /^\s*[❯▸]\s/;
+const SEND_NOW_HINT = /ctrl\+x ctrl\+s to send now|\(alt\+m to send immediately\)/;
+const AGY_HINT = /\s*\(alt\+m to send immediately\)\s*$/;
 
 export interface Prompt { sig: string; label: string }
 
@@ -20,6 +23,9 @@ export interface Dialog {
   note?: string;                            // a line from the app, shown with the question
   arrows?: boolean;                         // pick rows with the arrow keys, never a digit (Antigravity)
 }
+
+/** See Screen.bottom. */
+export interface Bottom { rows: number; blank: number; foot: number; empty: boolean }
 
 const OPTION_1 = /^\s*❯\s*1\.\s+(\S.*)$/; // highlighted first option
 const OPTION_2 = /^\s*2\.\s+\S/;
@@ -44,6 +50,32 @@ export class Screen {
   write(data: string): void { this.term.write(data); }
   resize(cols: number, rows: number): void { this.term.resize(cols, rows); }
   dispose(): void { this.term.dispose(); }
+
+  /**
+   * Messages you sent while Antigravity was busy, which it lists above its input box until it takes them:
+   *   ▸ how's it going? (alt+m to send immediately)
+   * Its log has no line for a message until it is taken, so the screen is the only place they are.
+   */
+  agyQueue(): string[] {
+    const b = this.term.buffer.active;
+    const lines: string[] = [];
+    for (let y = 0; y < this.term.rows; y++) lines.push((b.getLine(b.baseY + y)?.translateToString(true) ?? '').replace(/\s+$/, ''));
+    let h = lines.length - 1;
+    while (h >= 0 && !AGY_HINT.test(lines[h]!)) h--;
+    if (h < 0) return [];
+    // Only the list right above the input box: the same words further up are part of the conversation.
+    if (!lines.slice(h + 1, h + 4).some((l) => RULE.test(l))) return [];
+    let q = h;
+    while (q > 0 && h - q < 10 && !/^\s*▸\s/.test(lines[q]!)) q--;
+    if (!/^\s*▸\s/.test(lines[q]!)) return [];
+    while (q > 0 && /^\s*▸\s/.test(lines[q - 1]!)) q--;
+    const items: string[] = [];
+    for (const l of lines.slice(q, h + 1)) {
+      const m = l.match(/^\s*▸\s+(.*)$/);
+      if (m) items.push(m[1]!); else if (items.length) items[items.length - 1] += ' ' + l.trim(); // a long one wraps
+    }
+    return items.map((t) => t.replace(AGY_HINT, '').trim()).filter(Boolean);
+  }
 
   /**
    * What Claude is producing right now: the screen above Claude Code's input box
@@ -79,33 +111,66 @@ export class Screen {
     return out.slice(-max);
   }
 
+  /** Is the program inside asking for pastes to be bracketed (so a pasted newline is not taken as Enter)? */
+  get bracketed(): boolean { return this.term.modes.bracketedPasteMode; }
+
   /**
-   * How many rows at the bottom of the screen the transcript view doesn't already show: Claude Code's
-   * input box and footer, or a whole choice dialog (its question and options). The app sizes the
-   * terminal pane to this so the terminal shows only what you need to act on.
+   * What you have typed on a row: its text without the cells an agent draws itself. Those are an inverse
+   * cell (a drawn cursor) and placeholder text, which Claude Code draws dim and Antigravity in a grey.
    */
-  bottomRows(): number {
+  private typed(y: number): string {
+    const line = this.term.buffer.active.getLine(this.term.buffer.active.baseY + y);
+    if (!line) return '';
+    let out = '';
+    for (let x = 0; x < line.length; x++) {
+      const c = line.getCell(x);
+      if (!c || c.isDim() || c.isInverse()) continue;
+      const fg = c.getFgColor();
+      const grey = c.isFgRGB() ? Math.max(fg >> 16, (fg >> 8) & 255, fg & 255) - Math.min(fg >> 16, (fg >> 8) & 255, fg & 255) <= 24
+        : c.isFgPalette() && (fg === 8 || fg >= 232);
+      if (!grey) out += c.getChars() || ' ';
+    }
+    return out;
+  }
+
+  /**
+   * The part of the screen the transcript view doesn't already show: the agent's input box and footer, or
+   * a whole choice dialog (its question and options). The app sizes the terminal pane to it.
+   * `rows`: how many rows that is. `blank`: empty rows under it (an agent that draws from the top leaves
+   * some). `foot`: rows under the input box (status line, hints). `empty`: it is an input box with nothing
+   * typed in it, so the app's own text box can stand in for it. Null: nothing recognizable on screen.
+   */
+  bottom(): Bottom | null {
     const b = this.term.buffer.active;
     const rows = this.term.rows;
     const lines: string[] = [];
     for (let y = 0; y < rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? '');
     let last = rows - 1;
     while (last >= 0 && !lines[last]!.trim()) last--;
-    if (last < 0) return 0;
-    let cut = -1;
+    if (last < 0) return null;
+    const blank = rows - 1 - last;
     // A choice dialog: from the rule above its question down. It can be tall (a long command to approve).
     let opt = last;
     while (opt >= Math.max(0, last - 12) && !OPTION_1.test(lines[opt]!)) opt--;
     if (opt >= Math.max(0, last - 12) && lines.slice(opt + 1, opt + 6).some((l) => OPTION_2.test(l))) {
+      let cut = -1;
       for (let i = opt - 1; i >= Math.max(0, opt - 40); i--) if (RULE.test(lines[i]!)) { cut = i; break; }
       if (cut < 0) cut = Math.max(0, opt - 6);
-    } else {
-      // The input box: its upper border is the second rule up from the bottom.
-      let rules = 0;
-      for (let i = last; i >= Math.max(0, last - 14); i--) if (RULE.test(lines[i]!) && ++rules === 2) { cut = i; break; }
-      if (cut < 0) return 0; // no recognizable box: leave the pane alone
+      return { rows: last - cut + 1, blank, foot: 0, empty: false };
     }
-    return rows - cut;
+    // The input box: between the two rules nearest the bottom.
+    let low = -1, cut = -1;
+    for (let i = last; i >= Math.max(0, last - 14); i--) {
+      if (!RULE.test(lines[i]!)) continue;
+      if (low < 0) low = i; else { cut = i; break; }
+    }
+    if (cut < 0) return null; // no recognizable box: leave the pane alone
+    let text = '';
+    for (let y = cut + 1; y < low; y++) text += this.typed(y);
+    const empty = low - cut === 2 && !text.replace(/^\s*[❯>]/, '').replace(/[█▌▏│]/g, '').trim();
+    // Down to the last row with anything on it, not the bottom of the screen: an agent that draws from the
+    // top (Antigravity, or Claude Code in a fresh terminal) leaves empty rows under its footer.
+    return { rows: last - cut + 1, blank, foot: last - low, empty };
   }
 
   /**
@@ -148,10 +213,13 @@ export class Screen {
     };
     // Top of the option block: walk up over options and their (deeper-indented) description lines.
     let first = cur;
-    for (let i = cur - 1; i >= Math.max(0, cur - 40); i--) {
+    // Antigravity wraps a long option onto rows that start at the left edge; those belong to the option above.
+    const wraps = agy && numbered;
+    for (let i = cur - 1; i >= Math.max(0, cur - 40) && optAt(first)?.[2] !== '1'; i--) {
       const l = lines[i]!;
       if (optAt(i)) { first = i; continue; }
       if (l.trim() && l.search(/\S/) > indent + 2 && !RULE.test(l)) continue; // description
+      if (wraps && l.trim() && !RULE.test(l)) continue; // the rest of a wrapped option (the walk stops at option 1)
       break;
     }
     // Header: from the rule above the block down to the first option. No rule or no text: not a dialog
@@ -189,6 +257,7 @@ export class Screen {
       } else if (/Esc to cancel|Enter to (select|confirm)|↑\/↓ Navigate/.test(l)) break;
       else if (multi && l.trim() === 'Submit') { options.push({ n: null, label: 'Submit', desc: '', current: false, checked: null }); end = i; }
       else if (options.length && l.search(/\S/) > indent + 2) { const o = options[options.length - 1]!; o.desc = o.desc ? `${o.desc} ${l.trim()}` : l.trim(); end = i; }
+      else if (wraps && options.length) { options[options.length - 1]!.label += ` ${l.trim()}`; end = i; }
       else break;
     }
     if (options.length < 2 || !options.some((o) => o.current)) return null;

@@ -41,7 +41,7 @@ let theme = applyTheme(themeSel.value, []);
 themeSel.onchange = () => {
   localStorage.setItem('theme', themeSel.value);
   theme = applyTheme(themeSel.value, [...views.values()].map((v) => v.term));
-  active?.term.focus();
+  active?.focusInput();
 };
 
 // ---------- panes ----------
@@ -66,7 +66,7 @@ function focusPane(p) {
   setDockFocus(false);
   p.setFocused(panes.length > 1);
   active = p.view;
-  if (active) { active.attention = null; active.term.focus(); touch(active.id); }
+  if (active) { active.attention = null; active.focusInput(); touch(active.id); }
   renderTabs();
 }
 function touch(id) {
@@ -230,7 +230,7 @@ function renderTabs() {
   $('steward-btn').classList.toggle('attn', !!st?.attention && dock.hidden);
   dockDot.className = 'tdot' + (st?.busy ? ' busy' : '');
   const waiting = [...views.values()].filter((v) => v.attention).length;
-  const base = !active ? 'Claude Code Super UI'
+  const base = !active ? 'Super UI'
     : active.title ? `${active.title} · ${active.name}`
     : `${active.mode === 'claude' ? active.agentName : 'shell'} · ${active.name}`;
   document.title = waiting ? `(${waiting}) ${base}` : base;
@@ -257,7 +257,7 @@ function showTabCard(t, v, n) {
     if (v.title && v.title !== head) tabCard.append(row('tc-title', v.title));
     const state = v.mode !== 'claude' ? 'Shell' : v.attention === 'input' ? 'Waiting for you'
       : v.busy ? 'Working…' : v.attention ? 'Finished' : 'Ready';
-    tabCard.append(row('tc-meta', `${state}${v.mode === 'claude' && v.agent === 'agy' ? ' · Antigravity' : ''} · ${v.tilde(v.cwd)}${n <= 9 ? ` · ⌘${n}` : ''}`));
+    tabCard.append(row('tc-meta', `${state}${v.mode === 'claude' && v.agent !== 'claude' ? ` · ${v.agentName}${v.agent === 'codex' ? ' (experimental)' : ''}` : ''} · ${v.tilde(v.cwd)}${n <= 9 ? ` · ⌘${n}` : ''}`));
     tabCard.hidden = false;
     const r = t.getBoundingClientRect();
     // Beside the tab list, level with the tab.
@@ -413,17 +413,17 @@ const workspaces = initWorkspaces({
   tabs: () => [...views.values()].map((v) => ({ title: v.title || v.name, active: v === active })),
   activeId: () => active?.id,
   tilde: (p) => (home && p.startsWith(home) ? '~' + p.slice(home.length) : p),
-  onClose: () => active?.term.focus(),
+  onClose: () => active?.focusInput(),
 });
 const inbox = initInbox({
   button: $('inbox-btn'), send, myWindow: params.get('w'),
   tilde: (p) => (home && p.startsWith(home) ? '~' + p.slice(home.length) : p),
-  onClose: () => active?.term.focus(),
+  onClose: () => active?.focusInput(),
 });
 const registrar = initRegistrar({
   button: $('reg-btn'), send,
   tilde: (p) => (home && p.startsWith(home) ? '~' + p.slice(home.length) : p),
-  onClose: () => active?.term.focus(),
+  onClose: () => active?.focusInput(),
 });
 const saveWorkspace = () => workspaces.open({ focusSave: true });
 const openWsMenu = () => workspaces.open();
@@ -466,7 +466,7 @@ window.cp = {
   moveTab: (tab, to) => send({ type: 'move-tab', tab: String(tab), to: String(to) }),
   /** Native app: the mouse button went up (possibly outside the window, which the page never sees). */
   endDrag: (outside) => endDrag({ outside: !!outside }),
-  paste: (text) => { const v = kb(); if (v) { v.term.paste(String(text)); v.term.focus(); } },
+  paste: (text) => { const v = kb(); if (!v) return; if (v.composing) v.insertText(String(text)); else { v.term.paste(String(text)); v.term.focus(); } },
 };
 // Coming back from sleep / a hidden window: repaint the terminal.
 document.addEventListener('visibilitychange', () => { if (!document.hidden) panes.forEach((p) => p.view?.redraw()); });
@@ -475,7 +475,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) pane
 /** A real text field (workspace name…), as opposed to the terminal's hidden input. */
 const typingInField = () => {
   const a = document.activeElement;
-  return !!a && (a.tagName === 'INPUT' || (a.tagName === 'TEXTAREA' && !a.closest('.xterm')) || a.isContentEditable);
+  return !!a && (a.tagName === 'INPUT' || (a.tagName === 'TEXTAREA' && !a.closest('.xterm') && !(a.closest('.composer') && !a.value)) || a.isContentEditable);
 };
 document.addEventListener('keydown', (e) => {
   if (workspaces.isOpen || later.isOpen) return; // the modal handles its own keys
@@ -499,13 +499,14 @@ document.addEventListener('keydown', (e) => {
   // Typing anywhere goes to the active terminal, even if it's collapsed or you clicked the transcript.
   const to = kb();
   if (!to || typingInField() || to.host.contains(document.activeElement) || e.metaKey || e.target.tagName === 'SELECT') return;
+  if (to.composing) { to.input.focus(); return; } // the key lands in the text box
   to.term.focus();
   if (e.key.length === 1 && !e.ctrlKey && !e.altKey) { send({ type: 'input', tab: to.id, data: e.key }); e.preventDefault(); }
   else if (e.key === 'Enter') { send({ type: 'input', tab: to.id, data: '\r' }); e.preventDefault(); }
 }, true);
 document.addEventListener('mouseup', (e) => {
   if (workspaces.isOpen || later.isOpen || inbox.isOpen || registrar.isOpen || e.target.closest('select, button, input, dialog, .inbox')) return;
-  if (!String(window.getSelection())) kb()?.term.focus();
+  if (!String(window.getSelection()) && !e.target.closest('.composer')) kb()?.focusInput();
 });
 
 // ---------- socket ----------
@@ -543,7 +544,7 @@ function closeDock(remember = true) {
   dock.hidden = true;
   setDockFocus(false);
   if (remember) { try { localStorage.setItem('stewardOpen', '0'); } catch { /* private mode */ } }
-  active?.term.focus();
+  active?.focusInput();
   renderTabs();
 }
 $('steward-btn').onclick = () => { if (dock.hidden) send({ type: 'steward' }); else closeDock(); }; // the server starts it if needed, then focuses it
@@ -590,12 +591,12 @@ for (const [action, name, sub] of [
   const t = document.createElement('b'); t.textContent = name;
   const s = document.createElement('span'); s.textContent = sub;
   b.append(t, s);
-  b.onclick = () => { sessionMenu.hidden = true; if (active) send({ type: 'session-tool', tab: active.id, action }); active?.term.focus(); };
+  b.onclick = () => { sessionMenu.hidden = true; if (active) send({ type: 'session-tool', tab: active.id, action }); active?.focusInput(); };
   sessionMenu.append(b);
 }
 // Antigravity tabs only: put the Registrar's plugin in this project, or take it out. Nothing is written until you click.
 const agyLink = document.createElement('button');
-agyLink.onclick = () => { sessionMenu.hidden = true; if (active) send({ type: 'session-tool', tab: active.id, action: active.linked ? 'agy-disconnect' : 'agy-connect' }); active?.term.focus(); };
+agyLink.onclick = () => { sessionMenu.hidden = true; if (active) send({ type: 'session-tool', tab: active.id, action: active.linked ? 'agy-disconnect' : 'agy-connect' }); active?.focusInput(); };
 sessionMenu.append(agyLink);
 function renderAgyLink() {
   agyLink.hidden = active?.agent !== 'agy';
@@ -634,7 +635,7 @@ function onMessage(m) {
   if (m.type === 'later') { later.setItems(m.items, m.scheduling); return; }
   if (m.type === 'cleanup') { later.setRows(m.rows); return; }
   if (m.type === 'registrar') { registrar.setState(m); return; }
-  if (m.type === 'welcome') { setWelcomeInfo(m); for (const v of views.values()) v.refreshEmpty(); return; }
+  if (m.type === 'welcome') { setWelcomeInfo(m); document.body.classList.toggle('has-grokbot', !!m.grokbot); document.body.classList.toggle('has-agy', !!m.antigravity); document.body.classList.toggle('has-codex', !!m.codex); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'found-sessions') { setFound(m); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'toast') { toast(m.text); return; }
   if (m.type === 'pick-folder') { native?.postMessage({ type: 'choose-folder', tab: m.tab, cwd: m.cwd }); return; }
@@ -663,7 +664,7 @@ function onMessage(m) {
     v.setMode(m.mode, m.cwd, m.agent, m.linked);
     v.reset(m.entries);
     v.setQueue(m.queue ?? []);
-    v.lunatic = m.lunatic; v.busy = m.busy; v.snapRows = m.snapRows ?? 0; v.label = m.label ?? null; v.setDialog(m.dialog ?? null);
+    v.lunatic = m.lunatic; v.busy = m.busy; v.setSnap(m.snap ?? {}); v.label = m.label ?? null; v.setDialog(m.dialog ?? null);
     if (v.role === 'steward') { // into its panel: opened if you asked for it, or if it was open last time
       const asked = pendingFocus === m.tab;
       if (asked) pendingFocus = null;
@@ -678,6 +679,7 @@ function onMessage(m) {
   if (!v) return;
   switch (m.type) {
     case 'output': v.term.write(m.data); return;
+    case 'composer-sent': v.input.value = ''; v.sizeComposer(); return;
     case 'transcript-reset': v.reset(m.entries); renderTabs(); break;
     case 'transcript-append': v.append(m.entries); renderTabs(); break;
     case 'mode': v.setMode(m.mode, m.cwd, m.agent, m.linked); if (shown(v)) v.layout(); renderTabs(); break;
@@ -687,7 +689,7 @@ function onMessage(m) {
     case 'live': v.setLive(m.text); return;
     case 'label': v.label = m.label; v.seeded = !!m.seeded; renderTabs(); return;
     case 'dialog': v.setDialog(m.dialog); return;
-    case 'snap': v.snapRows = m.rows; paneOf(v)?.autoSnap(); return;
+    case 'snap': v.setSnap(m); paneOf(v)?.autoSnap(); return;
     case 'queue': v.setQueue(m.items); return;
     case 'trust-auto': v.note(m.own ? 'Folder trusted: it is one of the app\'s own, as you chose before.' : 'Folder trusted, as you chose before in this app.', 'note'); break;
     case 'auto-answer': v.note(`🌀 Lunatic mode picked: ${m.label}`, 'note lunatic-note'); break;

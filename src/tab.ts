@@ -6,9 +6,10 @@ import { PtySession } from './session.js';
 import { WIN, CLEAR_LINE, shellCommand } from './platform.js';
 import { ProcWatch, type AgentKind } from './procwatch.js';
 import { AgyLocator, agyParser, agyIdOf } from './agy.js';
+import { CodexLocator, codexParser, codexIdOf } from './codex.js';
 import { agyConnected, agyRefresh } from './agyplugin.js';
 import { projectRoot } from './registrar.js';
-import { Screen, type Dialog } from './screen.js';
+import { Screen, type Bottom, type Dialog } from './screen.js';
 import { isOwnFolder, isTrusted, rememberTrust } from './prefs.js';
 import { cachedLabel, maybeLabel, type Label } from './labeler.js';
 import { TranscriptFollower, projectDirFor, resumedSessionId, sessionIdForPid, findTranscript, type Entry } from './transcript.js';
@@ -24,12 +25,20 @@ const LUNATIC_USER_IDLE = 3000; // ...and you must not have typed for this long
 const ECHO_MS = 350;           // output this soon after a keypress/resize is echo/redraw, not work
 const LIVE_EVERY = 400;        // live preview refresh while working
 
+/**
+ * Text made safe to paste into an agent: line breaks as \n, and no control characters. Session text is
+ * pasted too (a hand-off's summary), and an escape or Ctrl+C in it must not act as a key press.
+ */
+const pasteable = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
+
 export class Tab {
   private shell: PtySession;
   private watch: ProcWatch;
   private screen = new Screen(120, 30);
   private follower: TranscriptFollower | null = null;
   private agy: AgyLocator | null = null;   // set while this tab's agent is Antigravity
+  private screenQueue: string[] = []; // an Antigravity tab's queued messages, read off its screen
+  private codex: CodexLocator | null = null; // set while this tab's agent is Codex
   /** The agent this tab runs, or last ran: it says how to read the transcript and how to resume. */
   agent: AgentKind = 'claude';
   private shellCwd: string;
@@ -59,7 +68,7 @@ export class Tab {
 
   private lastWorkAt = 0;      // last output that wasn't just echo of your typing
   private ignoreUntil = 0;
-  private snapAt = 0; private lastSnapCheck = 0; snapRows = 0; // rows Claude Code's bottom box needs
+  private snapAt = 0; private lastSnapCheck = 0; snap: Bottom = { rows: 0, blank: 0, foot: 0, empty: false }; // the agent's input box on screen
   private liveBaseline: string[] = []; // screen lines already covered by the transcript
   private lastLive = '';
   private liveArmed = false;   // no live preview until you send something or the transcript grows
@@ -84,6 +93,8 @@ export class Tab {
         this.follower?.stop();
         this.agent = p.kind;
         this.agy = p.kind === 'agy' ? new AgyLocator(p.pid, p.cwd, p.args, p.startedAt - 3000) : null;
+        this.codex?.release();
+        this.codex = p.kind === 'codex' ? new CodexLocator(p.cwd, p.args, p.startedAt - 3000) : null;
         if (this.agy) agyRefresh(projectRoot(p.cwd)); // a project you connected: keep its plugin current
         const dir = projectDirFor(p.cwd);
         const events = {
@@ -101,6 +112,7 @@ export class Tab {
           queue: (items: string[]) => this.emit({ type: 'queue', items }),
         };
         this.follower = this.agy ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.agy.locate, agyParser)
+          : this.codex ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.codex.locate, codexParser)
           : new TranscriptFollower(dir, p.startedAt - 3000, events, resumedSessionId(dir, p.args), () => {
             const id = sessionIdForPid(p.pid);
             return id ? { file: findTranscript(id, dir) } : null;
@@ -126,7 +138,7 @@ export class Tab {
   snapshot(): Record<string, unknown> {
     const snap = this.follower?.snapshot();
     return { type: 'tab-open', screen: this.screen.snapshot(), file: snap?.file ? path.basename(snap.file) : null,
-      entries: snap?.entries ?? [], queue: snap?.queue ?? [], lunatic: this.lunatic, busy: this.busy, snapRows: this.snapRows, label: this.label, dialog: this.dialog,
+      entries: snap?.entries ?? [], queue: this.agent === 'agy' ? this.screenQueue : snap?.queue ?? [], lunatic: this.lunatic, busy: this.busy, snap: this.snap, label: this.label, dialog: this.dialog,
       group: this.group || this.id, lane: this.lane, role: this.role, ...this.modeFields() };
   }
 
@@ -151,6 +163,7 @@ export class Tab {
   /** Deliver queued messages now instead of at Claude's next break (Claude Code's own ctrl+x ctrl+s). */
   sendQueuedNow(): void {
     if (this.watch.current()?.kind === 'claude' && this.follower?.snapshot().queue.length) this.input('\x18\x13');
+    else if (this.watch.current()?.kind === 'agy' && this.screenQueue.length) this.input('\x1bm'); // its own alt+m
   }
 
   /** Type a command at the shell prompt (clearing anything half-typed first). Only when claude isn't running. */
@@ -203,6 +216,7 @@ export class Tab {
     const c = this.watch.current();
     const f = this.follower?.snapshot().file;
     if (this.agent === 'agy') return (c ? this.agy?.current() : null) ?? (f ? agyIdOf(f) : null);
+    if (this.agent === 'codex') return (c ? this.codex?.current() : null) ?? (f ? codexIdOf(f) : null);
     const live = c ? sessionIdForPid(c.pid) : null;
     if (live && findTranscript(live)) return live;
     return f ? path.basename(f, '.jsonl') : null;
@@ -297,6 +311,25 @@ export class Tab {
   heard(text: string): number {
     return this.follower?.snapshot().entries.filter((e) => e.kind === 'user' && e.text.includes(text)).length ?? 0;
   }
+  /**
+   * Send a message written in the app's text box: pasted into the agent's input box, then Enter. Bracketed,
+   * so its line breaks stay line breaks; an agent that has not asked for bracketed pastes gets them as spaces.
+   */
+  compose(text: string): void {
+    if (!this.watch.current()) return;
+    const body = pasteable(text);
+    if (!body) return;
+    this.input(this.screen.bracketed ? `\x1b[200~${body.replace(/\n/g, '\r')}\x1b[201~` : body.replace(/\n+/g, ' '));
+    // Enter after the agent has taken the paste in (a long one takes it a moment).
+    setTimeout(() => { if (!this.disposed && this.watch.current()) this.input('\r'); }, 250 + Math.min(500, body.length / 10));
+  }
+  /** Like draft, but line breaks stay line breaks where the agent takes pastes. Not sent. */
+  paste(text: string): void {
+    if (!this.watch.current()) return;
+    const body = pasteable(text);
+    if (!body) return;
+    this.input(this.screen.bracketed ? `\x1b[200~${body.replace(/\n/g, '\r')}\x1b[201~` : body.replace(/\n+/g, ' '));
+  }
   /** Put text in Claude's input box without sending it (you read it and press Enter). */
   draft(text: string): void { if (this.watch.current()) this.input(text.replace(/[\r\n]+/g, ' ')); }
 
@@ -332,7 +365,7 @@ export class Tab {
   private liveText(): string {
     let cur = this.screen.liveLines(200);
     let p = -1;
-    const echo = this.agent === 'agy' ? /^\s*>\s\S/ : /^\s*❯\s\S/; // how the agent shows your message back
+    const echo = this.agent === 'agy' ? /^\s*>\s\S/ : this.agent === 'codex' ? /^\s*[›▌]\s\S/ : /^\s*❯\s\S/; // how the agent shows your message back
     for (let i = cur.length - 1; i >= 0; i--) if (echo.test(cur[i]!)) { p = i; break; }
     if (p >= 0) {
       let j = p + 1;
@@ -386,7 +419,7 @@ export class Tab {
       if (claude && this.watch.current()!.cwd === this.trustAsked) rememberTrust(this.trustAsked);
       this.trustAsked = ''; this.trustGoneAt = 0;
     }
-    if (!claude) { this.snapRows = 0; this.busyStart = 0; this.pendingIdle = false; this.setLive(''); return; }
+    if (!claude) { if (this.screenQueue.length) { this.screenQueue = []; this.emit({ type: 'queue', items: [] }); } this.snap = { rows: 0, blank: 0, foot: 0, empty: false }; this.busyStart = 0; this.pendingIdle = false; this.setLive(''); return; }
 
     if (busy && !this.busyStart) this.busyStart = now;
     if (!busy && this.busyStart) {
@@ -396,8 +429,14 @@ export class Tab {
     }
     if (this.shell.lastOutputAt !== this.snapAt && now - this.lastSnapCheck >= LIVE_EVERY) {
       this.snapAt = this.shell.lastOutputAt; this.lastSnapCheck = now;
-      const rows = this.screen.bottomRows();
-      if (rows && rows !== this.snapRows) { this.snapRows = rows; this.emit({ type: 'snap', rows }); }
+      // Nothing recognizable (a menu, a redraw in between): the pane keeps its size, but the text box steps aside.
+      // Antigravity's queued messages are only on its screen (see Screen.agyQueue).
+      if (this.agent === 'agy') {
+        const q = this.screen.agyQueue();
+        if (q.join('\n') !== this.screenQueue.join('\n')) { this.screenQueue = q; this.emit({ type: 'queue', items: q }); }
+      }
+      const b = this.screen.bottom() ?? { ...this.snap, empty: false };
+      if (b.rows && JSON.stringify(b) !== JSON.stringify(this.snap)) { this.snap = b; this.emit({ type: 'snap', ...b }); }
     }
     if (busy && this.liveArmed && now - this.lastLiveAt >= LIVE_EVERY) { this.lastLiveAt = now; this.setLive(this.liveText()); }
     else if (!busy || !this.liveArmed) this.setLive('');

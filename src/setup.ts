@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WIN, DATA_DIR, INSTALL_CLAUDE, claudeCandidates } from './platform.js';
 import { cachedLabel } from './labeler.js';
+import { hasAgy, hasCodex, hasGrokBot } from './installed.js';
 import { parseLine, projectDirFor } from './transcript.js';
 
 export interface WelcomeInfo {
@@ -13,6 +14,10 @@ export interface WelcomeInfo {
   claude: { path: string; version: string } | null;
   /** Whether Google Antigravity's CLI (`agy`) is installed, so the start screen can offer it. */
   antigravity: boolean;
+  /** The same for OpenAI's Codex CLI (experimental). */
+  codex: boolean;
+  /** Whether the Grok Bot desktop app is installed, so a message can be handed to it. */
+  grokbot: boolean;
   recents: { cwd: string; at: number }[];
   /** Past Claude sessions that are not open in any tab, newest first. */
   sessions: PastSession[];
@@ -55,14 +60,6 @@ function version(bin: string): Promise<string> {
     if (/\.cmd$/i.test(bin)) execFile(`"${bin}" --version`, { timeout: 8000, shell: true, windowsHide: true }, done);
     else execFile(bin, ['--version'], { timeout: 8000, windowsHide: true }, done);
   });
-}
-
-/** Is Antigravity's CLI where its installer puts it? (Elsewhere on PATH still works: type `agy` in the terminal.) */
-function hasAgy(): boolean {
-  const home = os.homedir();
-  const places = WIN ? [path.join(home, '.local', 'bin', 'agy.exe'), path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Programs', 'Antigravity', 'bin', 'agy.exe')]
-    : [`${home}/.local/bin/agy`, '/opt/homebrew/bin/agy', '/usr/local/bin/agy'];
-  return places.some((p) => { try { fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; } });
 }
 
 // ---------- recent folders ----------
@@ -159,5 +156,5 @@ export async function pastSessions(open: Set<string>, limit = 12, folders: strin
 
 export async function welcomeInfo(fresh = false, open = new Set<string>(), folders: string[] = []): Promise<WelcomeInfo> {
   const [bin, recents, sessions] = await Promise.all([findClaude(fresh), recentFolders(), pastSessions(open, 12, folders)]);
-  return { install: INSTALL_CLAUDE, claude: bin ? { path: bin, version: await version(bin) } : null, antigravity: hasAgy(), recents, sessions };
+  return { install: INSTALL_CLAUDE, claude: bin ? { path: bin, version: await version(bin) } : null, antigravity: hasAgy(), codex: hasCodex(), grokbot: hasGrokBot(), recents, sessions };
 }

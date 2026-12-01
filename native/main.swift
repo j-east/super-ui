@@ -1,4 +1,4 @@
-// Claude Code Super UI: native macOS host for claude-pane.
+// Super UI: native macOS host for claude-pane.
 // Starts the Node server (build/server.js) as a child process, then shows each
 // window's UI in a WKWebView. Menus: ⌘N window, ⌘T tab, ⌘W close tab, ⇧⌘]/[ cycle tabs.
 // The dev-build paths below are filled in by scripts/build-app.sh.
@@ -63,7 +63,7 @@ final class Server {
       DispatchQueue.main.async {
         guard let self, !self.stopping else { return }
         let a = NSAlert()
-        a.messageText = "The Claude Code Super UI server stopped (exit \(p.terminationStatus))."
+        a.messageText = "The Super UI server stopped (exit \(p.terminationStatus))."
         a.informativeText = "Details are in ~/Library/Logs/claude-super-ui.log"
         a.runModal()
         NSApp.terminate(nil)
@@ -176,7 +176,7 @@ final class PaneWindow: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationDe
     web.navigationDelegate = self
     window.contentView = web
     window.delegate = self
-    window.title = "Claude Code Super UI"
+    window.title = "Super UI"
     window.tabbingMode = .disallowed // our tabs live in the page
     window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 520, height: 360)
@@ -488,7 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
       i.keyEquivalentModifierMask = mods
       return i
     }
-    let name = "Claude Code Super UI"
+    let name = "Super UI"
     _ = add(name, [
       item("About \(name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
       .separator(),

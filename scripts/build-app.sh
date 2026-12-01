@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds "Claude Code Super UI.app" (Swift + WKWebView host for build/server.js).
+# Builds "Super UI.app" (Swift + WKWebView host for build/server.js).
 #
 #   sh scripts/build-app.sh          dev build: uses this checkout's build/, public/ and your node;
 #                                    installs to ~/Applications and registers it with Spotlight.
@@ -12,8 +12,8 @@
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE=dev; [ "$1" = "--dist" ] && MODE=dist
-NAME="Claude Code Super UI"
-BIN="ClaudeCodeSuperUI"
+NAME="Super UI"
+BIN="SuperUI"
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 NODE="$(command -v node)"
 [ -n "$NODE" ] || { echo "node not found on PATH" >&2; exit 1; }
@@ -127,7 +127,7 @@ $SIGN "$ID" "$APP"
 codesign --verify --deep --strict "$APP"
 echo "built: $APP ($(du -sh "$APP" | cut -f1))"
 
-ZIP="$OUT/Claude-Code-Super-UI-$VERSION-$ARCH.zip"
+ZIP="$OUT/Super-UI-$VERSION-$ARCH.zip"
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 if [ -n "$SIGN_ID" ] && [ -n "$NOTARY_PROFILE" ]; then

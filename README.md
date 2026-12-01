@@ -2,17 +2,18 @@
   <img src="docs/hero.svg" width="420" alt="A window with a conversation above and a terminal below">
 </p>
 
-<h1 align="center">Claude Code Super UI</h1>
+<h1 align="center">Super UI</h1>
 
 <p align="center">
   <b>Run a whole team of Claudes. Lose track of none of them.</b><br>
-  The desktop app that turns Claude Code from one terminal window into a workshop you can actually see.
+  One window for your coding agents: Claude Code first, Antigravity and Codex beside it.<br>
+  The desktop app that turns a row of terminal windows into a workshop you can actually see.
 </p>
 
 <p align="center">
-  <a href="https://github.com/j-east/super-ui-claude-code/releases/latest"><b>Download for Mac</b></a>
+  <a href="https://github.com/j-east/super-ui/releases/latest"><b>Download for Mac</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/j-east/super-ui-claude-code/releases/latest"><b>Download for Windows</b></a>
+  <a href="https://github.com/j-east/super-ui/releases/latest"><b>Download for Windows</b></a>
   &nbsp;·&nbsp; Free and open source
 </p>
 
@@ -41,6 +42,11 @@ thinking and the answers, not the plumbing.
 **The real thing is still right there.** Under the page sits the actual Claude Code terminal, untouched.
 Nothing is replaced or imitated. It's your login, your settings, your subscription. Type in it whenever you
 want; it tucks itself away while Claude is working.
+
+**Write in a real text box.** Where the agent's input line would be, there is an ordinary text box:
+click to place the cursor, select and edit as anywhere else, Shift+Enter for a new line, Enter to send.
+It is the same box for Claude and for Antigravity. Type `/` or press the up arrow in an empty box and you
+are in the agent's own input line, with its menus and history. The **✎ Text box** switch turns it off.
 
 **Tabs that name themselves.** No more wall of tabs called `claude`. Each session writes its own label,
 like "Pricing page redesign" or "Fix login bug", and keeps it current as the work moves on. They sit in a
@@ -153,6 +159,22 @@ because Antigravity has no way to add a tool for a single session. **Disconnect*
 the app the plugin does nothing. A new conversation's very first turn can come before Antigravity has
 connected the tool; from the second turn it is there.
 
+**Codex (experimental).** Type `codex` in a tab and OpenAI's Codex CLI gets a ⬡ tab with its
+conversation rendered above the terminal, a label, a place in your workspace and a resume when you reopen
+it. That is all so far: it was written from Codex's published log format and has not been run against
+Codex itself. Question cards, the text box and the terminal's auto-fit do not know Codex's screen yet.
+
+**Send to another agent.** The text box has a **Send to ▾** menu. Pick Claude, Antigravity or Codex and a
+new tab opens in the same folder running that agent, with what you wrote and a short summary of the current
+session typed in. Nothing is sent until you press Enter there. Choosing an agent means that summary goes
+to whoever runs it once you send, so read it first.
+
+**Grok Bot (Mac).** If the Grok Bot app is installed, the same menu offers **Grok Bot ↗**: it
+opens Grok Bot with what you wrote typed in for its main agent, and you send it there. Sessions are told
+Grok Bot is on this computer and can hand it a task the same way, which suits anything that should run on
+a schedule. It is one way only: what Grok Bot does with the task is read in Grok Bot. Sessions hear about
+Grok Bot, Antigravity and Codex only when each is actually installed.
+
 This is new and narrower than the Claude side. Lanes, Hand off, Split in two, Lunatic mode and the
 Resume lists are Claude only for now. Labels, digests and the
 Registrar itself still run on your Claude account, so Claude Code needs to be installed either way.
@@ -164,17 +186,17 @@ installed yet, the app's start screen offers to install it for you.
 
 **Mac (Apple Silicon)**
 
-1. Download the `mac-arm64.zip` from the [latest release](https://github.com/j-east/super-ui-claude-code/releases/latest),
+1. Download the `mac-arm64.zip` from the [latest release](https://github.com/j-east/super-ui/releases/latest),
    unzip it, and drag the app to Applications.
 2. The first time, macOS will refuse to open it, because the app isn't registered with Apple yet. Go to
    System Settings → Privacy & Security and click **Open Anyway**.
 
 **Windows**
 
-1. Download the `.exe` from the [latest release](https://github.com/j-east/super-ui-claude-code/releases/latest) and run it.
+1. Download the `.exe` from the [latest release](https://github.com/j-east/super-ui/releases/latest) and run it.
 2. Windows will warn that it doesn't recognize the app, for the same reason. Click **More info**, then **Run anyway**.
 
-The Windows version is new and experimental. If something breaks, [tell us](https://github.com/j-east/super-ui-claude-code/issues).
+The Windows version is new and experimental. If something breaks, [tell us](https://github.com/j-east/super-ui/issues).
 
 Open the app and you land on a start screen: launch Claude, pick a folder, or jump back into something recent.
 In a workspace, the start screen lists that workspace's past sessions, and a search box finds one from a
@@ -198,7 +220,7 @@ your computer. Turn the Registrar off with the switch in its panel; see the
 
 **Is this made by Anthropic?**
 No. This is an independent project. It is not made or endorsed by Anthropic or by Google. "Claude" and
-"Claude Code" are Anthropic's trademarks; "Antigravity" and "Gemini" are Google's.
+"Claude Code" are Anthropic's trademarks; "Antigravity" and "Gemini" are Google's; "Codex" is OpenAI's. Grok Bot is a separate product that belongs to its own maker.
 
 **What happens to my Antigravity sessions' text?**
 The same as with Claude sessions: short excerpts go to Claude on your own account for the tab label,

@@ -7,7 +7,7 @@
 import type { Entry } from './transcript.js';
 
 /** Told to the Steward at launch, in place of the note ordinary sessions get. Plain words: it travels through cmd.exe on Windows. */
-export const STEWARD_NOTE = 'You are the Steward of this workspace in Claude Code Super UI, an app where the user runs many Claude Code sessions side by side as tabs. ' +
+export const STEWARD_NOTE = 'You are the Steward of this workspace in Super UI, an app where the user runs many Claude Code sessions side by side as tabs. ' +
   'Every other session is about a piece of work. You are the one session whose subject is the workspace itself: which sessions exist, what state each is in, what is scattered and should be gathered, what is finished and can be closed, what should be started and with what brief, and what the standing instructions say.\n\n' +
   'What you do: look across the sessions; gather loose tasks into lists; close sessions that are done; open new sessions with a brief good enough to stand alone; ' +
   'and keep the workspace\'s standing instructions current (CLAUDE.md, files under .claude, lane registries, todo lists). Reading files and sessions, and writing lists and instruction files, is your own work and you just do it.\n\n' +
@@ -45,7 +45,7 @@ export const STEWARD_TOOLS = [
       name: { ...str, description: 'A few words to name the tab until the session names itself.' },
       prompt: { ...str, description: 'The brief, in the user\'s voice: the goal, the files or lists to read, and when to stop and ask.' },
       folder: { ...str, description: 'Absolute path of the folder to start in. Leave out to use this workspace\'s folder.' },
-      agent: { type: 'string', enum: ['claude', 'antigravity'], description: 'Which agent runs the session. Leave out for Claude Code. "antigravity" only when the user asks for Antigravity (Gemini) by name.' },
+      agent: { type: 'string', enum: ['claude', 'antigravity', 'codex'], description: 'Which agent runs the session. Leave out for Claude Code. Another one only if your instructions say it is installed and the user asks for it by name.' },
     }, required: ['name', 'prompt'], additionalProperties: false } },
   { name: 'close_sessions',
     description: 'Close open tabs by handle. Each is checked for loose ends: one that left some waits in the Unfinished tray and can be reopened, the rest just close. Logs are kept. A session that is working or waiting on the user is skipped and reported.',

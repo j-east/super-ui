@@ -8,6 +8,9 @@ import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
 import { DATA_DIR, WIN } from './platform.js';
+import { hasAgy, hasCodex, hasGrokBot } from './installed.js';
+import { openInGrokBot } from './grokbot.js';
+import { grokbotAgent } from './prefs.js';
 import { STEWARD_NOTE, STEWARD_ALLOW, STEWARD_TOOLS, isStewardTool } from './steward.js';
 
 const DIR = path.join(DATA_DIR, 'mcp');
@@ -24,6 +27,34 @@ const NOTE = 'Other Claude Code sessions are working in this project at the same
   'When a task should be handed to a separate session (a lane), call mcp__registrar__open_lane instead of opening a terminal window or running a launcher script: ' +
   'it opens the lane as a sub-tab beside this session with your prompt typed in for the user to send. ' +
   'When this session needs to be restarted (a skill, MCP server, hook or setting was added or changed and must be loaded, or the user asks for a reload or a fresh start), call mcp__registrar__restart_session rather than telling the user to quit and reopen.';
+
+/**
+ * What a session is told only when the thing is on this computer. Looked up as each tab opens, so a
+ * session never hears about a tool it cannot use, and one installed later is picked up by the next tab.
+ */
+function installedNote(steward: boolean): string {
+  const out: string[] = [];
+  if (steward) {
+    const others = [hasAgy() ? 'Antigravity (agent "antigravity")' : '', hasCodex() ? 'Codex (agent "codex", experimental here: its conversation is shown and resumed, nothing more)' : ''].filter(Boolean);
+    out.push(others.length ? `Besides Claude Code, this computer has ${others.join(' and ')}. Open a session in one of them only when the user names it.`
+      : 'Claude Code is the only agent installed on this computer: do not offer sessions in another one.');
+  }
+  if (hasGrokBot()) out.push('Grok Bot is installed on this computer: a separate app with its own window and its own cloud agents, which the user keeps mainly for work that runs on a schedule. ' +
+    'When the user wants something to run on a schedule or to repeat (an automation, a recurring check, a reminder), or asks to hand a task to Grok Bot, call mcp__registrar__send_to_grokbot. ' +
+    'It opens Grok Bot with your brief typed in for the user to send. Do not use it for work that belongs in a session here, and do not build a cron job or launchd job for something the user wants Grok Bot to run.');
+  return out.length ? '\n\n' + out.join('\n') : '';
+}
+
+const GROKBOT_TOOL = {
+  name: 'send_to_grokbot',
+  description: 'Hand a task to Grok Bot, a separate desktop app on this computer whose cloud agents can run work on a schedule. ' +
+    'Opens Grok Bot with your text typed into a new message to its main agent. It is NOT sent: the user reads it there and sends it. Nothing comes back to this session. ' +
+    'Use it when the user wants something scheduled or recurring, or asks for Grok Bot by name. ' +
+    'Grok Bot has none of this conversation and may not see this computer\'s files, so the text must stand alone: what to do, on what schedule (in plain words, with the time zone if it matters), where the result should go, and when to stop.',
+  inputSchema: { type: 'object', properties: {
+    text: { type: 'string', description: 'The task, written to Grok Bot in the user\'s voice. At most 1000 characters.' },
+  }, required: ['text'], additionalProperties: false },
+};
 
 const TOOL = {
   name: 'check_record',
@@ -77,7 +108,7 @@ export function recordToolEnv(tab: string, port: number, lane = '', charter = ''
   // A lane is told its scope the same way every session is told about the tool: in the launch note.
   const scope = lane ? `\n\nThis session is the "${lane}" lane of this project. The user runs other lanes and sessions in parallel in the same working tree, ` +
     `so flag work outside this lane's scope to the user rather than silently doing it.${charter ? `\nThe lane's charter:\n${charter}` : ''}` : '';
-  const told = steward ? STEWARD_NOTE : NOTE + scope;
+  const told = (steward ? STEWARD_NOTE : NOTE + scope) + installedNote(steward);
   const note = WIN ? told.replace(/\s*\n\s*/g, ' ').replace(/"/g, "'") : told;
   // The Steward may use its own read and open tools without asking; closing tabs still asks.
   const allow: Record<string, string> = steward ? { CLAUDE_PANE_ALLOW: STEWARD_ALLOW } : {};
@@ -123,7 +154,12 @@ export function handleRecordTool(req: http.IncomingMessage, res: http.ServerResp
       reply({ protocolVersion: typeof m.params?.protocolVersion === 'string' ? m.params.protocolVersion : '2025-03-26',
         capabilities: { tools: {} }, serverInfo: { name: 'registrar', version: '1' } });
     } else if (m.method === 'ping') reply({});
-    else if (m.method === 'tools/list') reply({ tools: steward(tab) ? [TOOL, ...STEWARD_TOOLS, RESTART_TOOL] : plain(tab) ? [TOOL, RESTART_TOOL] : [TOOL, LANE_TOOL, RESTART_TOOL] });
+    else if (m.method === 'tools/list') reply({ tools: [...(steward(tab) ? [TOOL, ...STEWARD_TOOLS, RESTART_TOOL] : plain(tab) ? [TOOL, RESTART_TOOL] : [TOOL, LANE_TOOL, RESTART_TOOL]), ...(hasGrokBot() ? [GROKBOT_TOOL] : [])] });
+    else if (m.method === 'tools/call' && m.params?.name === GROKBOT_TOOL.name) {
+      const t = m.params?.arguments?.text;
+      const out = openInGrokBot(typeof t === 'string' ? t : '', grokbotAgent());
+      reply({ content: [{ type: 'text', text: out.text }], isError: !!out.isError });
+    }
     else if (m.method === 'tools/call' && m.params?.name === RESTART_TOOL.name) {
       const a = m.params?.arguments ?? {};
       const out = restart(tab, a.mode === 'fresh' ? 'fresh' : 'reload', typeof a.then === 'string' ? a.then.trim().slice(0, 2000) : '');
@@ -136,7 +172,7 @@ export function handleRecordTool(req: http.IncomingMessage, res: http.ServerResp
     else if (m.method === 'tools/call' && m.params?.name === TOOL.name) {
       const about = m.params?.arguments?.about;
       const text = record(tab, typeof about === 'string' ? about.slice(0, 300) : '');
-      reply({ content: [{ type: 'text', text: text ?? 'This tab is no longer open in Claude Code Super UI.' }], isError: text === null });
+      reply({ content: [{ type: 'text', text: text ?? 'This tab is no longer open in Super UI.' }], isError: text === null });
     } else if (m.method === 'tools/call' && m.params?.name === LANE_TOOL.name) {
       const a = m.params?.arguments ?? {};
       const str = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');

@@ -97,7 +97,7 @@ export class TabView {
 
     this.jumpEl = el('button', 'jump-latest');
     this.jumpEl.hidden = true;
-    this.jumpEl.addEventListener('click', () => { this.setPinned(true); this.glideToBottom(); this.term.focus(); });
+    this.jumpEl.addEventListener('click', () => { this.setPinned(true); this.glideToBottom(); this.focusInput(); });
 
     this.host = el('div', 'term-host');
     this.mount(pane);
@@ -108,15 +108,16 @@ export class TabView {
     this.term.open(this.host);
     if (screen?.data) this.term.write(screen.data);
     this.term.onData((data) => this.send({ type: 'input', data }));
+    this.buildComposer();
     this.term.onResize(({ cols, rows }) => this.send({ type: 'resize', cols, rows }));
     this.setActive(false);
   }
 
   get name() { return this.cwd ? this.cwd.split(/[\\/]/).filter(Boolean).pop() || this.cwd : 'shell'; }
   /** Session summary line: Claude's AI title, else one you set, else your first message. */
-  /** The mark before a running session's name: ✳ Claude, ◆ Antigravity. */
-  get mark() { return this.mode !== 'claude' ? '' : this.agent === 'agy' ? '◆ ' : '✳ '; }
-  get agentName() { return this.agent === 'agy' ? 'Antigravity' : 'Claude'; }
+  /** The mark before a running session's name: ✳ Claude, ◆ Antigravity, ⬡ Codex. */
+  get mark() { return this.mode !== 'claude' ? '' : this.agent === 'agy' ? '◆ ' : this.agent === 'codex' ? '⬡ ' : '✳ '; }
+  get agentName() { return this.agent === 'agy' ? 'Antigravity' : this.agent === 'codex' ? 'Codex' : 'Claude'; }
   get title() { return this.mode === 'claude' || this.hasTranscript ? (this.titles.ai || this.titles.custom || this.titles.first) : ''; }
   tilde(p) { return this.home && p.startsWith(this.home) ? '~' + p.slice(this.home.length) : p; }
 
@@ -125,7 +126,145 @@ export class TabView {
     if (this.pane === pane) return;
     this.pane = pane;
     pane.transcriptEl.append(this.logEl, this.jumpEl);
-    pane.termEl.append(this.host);
+    pane.termEl.append(this.host, this.composerEl ?? '');
+  }
+
+  // ---------- text box ----------
+  // An ordinary text box that stands in for the agent's own input box while that one is empty: click to
+  // place the cursor, select, Shift+Enter for a new line. Enter pastes the message into the agent and sends
+  // it. Whenever the agent's box holds something (a draft the app typed, a "/" menu, history), the box
+  // steps aside and the real terminal is what you type in.
+  buildComposer() {
+    this.snap = { rows: 0, blank: 0, foot: 0, empty: false };
+    this.composing = false;
+    this.rawHold = false; // you handed a key to the terminal: stay there until its box has been used
+    this.sentAt = 0;
+    this.composerEl = el('div', 'composer');
+    this.composerEl.hidden = true;
+    const t = this.input = el('textarea');
+    t.rows = 1; t.spellcheck = true;
+    // Hand what is typed here to another agent instead of this one. Each choice shows only if that agent is installed.
+    const g = el('div', 'send-to');
+    const b = el('button', 'send-to-btn', 'Send to ▾');
+    b.type = 'button';
+    b.title = 'Bring another agent in on this work: it opens in a new tab in this folder with your text and a summary of this session typed in, not sent.';
+    const menu = el('div', 'send-to-menu');
+    menu.hidden = true;
+    const item = (cls, label, title, run) => {
+      const i = el('button', cls, label);
+      i.type = 'button'; i.title = title;
+      i.addEventListener('click', () => { menu.hidden = true; run(); t.focus(); });
+      menu.append(i);
+    };
+    const handoff = (agent) => () => this.send({ type: 'handoff', agent, text: t.value });
+    const what = 'A new tab in this folder, with your text and a summary of this session typed in. You press Enter there.';
+    item('', '✳ Claude', what, handoff('claude'));
+    item('if-agy', '◆ Antigravity', what, handoff('agy'));
+    item('if-codex', '⬡ Codex (experimental)', what, handoff('codex'));
+    item('if-grokbot', 'Grok Bot ↗', 'Open Grok Bot with this text typed in (text only, no summary). You send it there. Good for anything that should run on a schedule.',
+      () => { if (t.value.trim()) this.send({ type: 'grokbot', text: t.value }); });
+    b.addEventListener('click', (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; });
+    document.addEventListener('click', () => { menu.hidden = true; });
+    g.append(b, menu);
+    this.composerEl.append(t, g);
+    this.pane?.termEl.append(this.composerEl);
+    t.addEventListener('input', () => this.sizeComposer());
+    t.addEventListener('keydown', (e) => this.composerKey(e));
+  }
+
+  /** Give the keyboard to wherever typing goes right now: the text box if it is showing, else the terminal. */
+  focusInput() { if (this.composing) this.input.focus(); else this.term.focus(); }
+
+  /** The server's reading of the agent's input box changed. */
+  setSnap(m) {
+    this.snap = { rows: m.rows ?? 0, blank: m.blank ?? 0, foot: m.foot ?? 0, empty: !!m.empty };
+    this.snapRows = this.snap.rows;
+    clearTimeout(this.hideTimer);
+    if (this.snap.empty) { this.updateComposer(); return; }
+    this.rawHold = false; // its box has something in it now; when it empties, the text box comes back
+    // A box that is full for a moment (our own message on its way through, a redraw) is not a reason to swap.
+    const wait = Math.max(300, this.sentAt + 1500 - Date.now());
+    if (this.composing) this.hideTimer = setTimeout(() => this.updateComposer(), wait); else this.updateComposer();
+  }
+
+  updateComposer() {
+    const on = localStorage.getItem('composer') !== '0' && this.mode === 'claude' && this.snap.empty && !this.rawHold && !this.dialog;
+    const cell = this.cellH();
+    // Agents that draw from the top leave empty rows under their footer: push those below the pane's edge.
+    this.host.style.bottom = (this.mode === 'claude' ? 4 - this.snap.blank * cell : 4) + 'px';
+    if (on) {
+      const slack = Math.max(0, this.host.clientHeight - this.term.rows * cell); // unused pixels under the last row
+      this.composerEl.style.bottom = Math.round(4 + slack + this.snap.foot * cell) + 'px';
+      this.composerEl.style.minHeight = Math.round((this.snap.rows - this.snap.foot) * cell) + 'px';
+      this.input.placeholder = `Message ${this.agentName}. Enter sends, Shift+Enter adds a line.`;
+    }
+    if (on !== this.composing) {
+      const had = document.activeElement;
+      const here = this.active && (had === this.input || this.host.contains(had) || had === document.body);
+      this.composing = on;
+      this.composerEl.hidden = !on || !this.active;
+      if (here) this.focusInput();
+    }
+    if (on) this.sizeComposer(); else this.pane?.autoSnap();
+  }
+
+  sizeComposer() {
+    const t = this.input;
+    t.style.height = 'auto';
+    t.style.height = Math.min(t.scrollHeight + 2, 260) + 'px';
+    this.pane?.autoSnap();
+  }
+
+  /** Pixels of terminal pane the text box and the agent's footer need. */
+  composerNeeds() {
+    return this.composerEl.offsetHeight + (parseFloat(this.composerEl.style.bottom) || 0) + 2;
+  }
+
+  /** Hand a key to the terminal and type there until the agent's box is empty again. */
+  toTerminal(data) {
+    this.rawHold = true;
+    this.updateComposer();
+    this.term.focus();
+    this.send({ type: 'input', data });
+    // Nothing came of it (Up with no history): come back.
+    clearTimeout(this.holdTimer);
+    this.holdTimer = setTimeout(() => { if (this.rawHold) { this.rawHold = false; this.updateComposer(); } }, 1500);
+  }
+
+  /** Put text into the text box at the cursor (a dropped file's path, a paste from the host). */
+  insertText(text) {
+    const t = this.input;
+    t.setRangeText(text, t.selectionStart, t.selectionEnd, 'end');
+    this.sizeComposer();
+    t.focus();
+  }
+
+  composerKey(e) {
+    if (e.isComposing || e.metaKey) return;
+    const t = this.input;
+    const empty = !t.value;
+    const key = (data) => { if (data) this.send({ type: 'input', data }); e.preventDefault(); };
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      if (!t.value.trim()) { this.send({ type: 'input', data: '\r' }); return; }
+      this.sentAt = Date.now();
+      this.send({ type: 'compose', text: t.value });
+      t.value = '';
+      this.sizeComposer();
+      return;
+    }
+    if (e.key === 'Escape') return key('\x1b');             // interrupt, as in the terminal
+    if (e.key === 'Tab') return key(e.shiftKey ? '\x1b[Z' : empty ? '\t' : ''); // Shift+Tab: the agent's mode switch
+    if (e.ctrlKey && !e.altKey && /^[a-z]$/i.test(e.key)) {
+      if (e.key.toLowerCase() === 'c' && !empty) { t.value = ''; this.sizeComposer(); e.preventDefault(); return; }
+      if (empty) return key(String.fromCharCode(e.key.toLowerCase().charCodeAt(0) - 96));
+      return; // with text in the box, Ctrl+A / Ctrl+E and friends move the cursor as in any Mac text field
+    }
+    if (!empty) return;
+    // Things only the agent's own box can do: its "/" and "!" menus, and its history.
+    if (e.key === '/' || e.key === '!') { e.preventDefault(); this.toTerminal(e.key); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); this.toTerminal('\x1b[A'); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); this.toTerminal('\x1b[B'); }
   }
 
   /** Shown in its pane or not. `focus`: also take the keyboard (false when shown in the other half of a split). */
@@ -133,6 +272,7 @@ export class TabView {
     this.active = on;
     this.logEl.hidden = !on;
     this.host.hidden = !on;
+    this.composerEl.hidden = !on || !this.composing;
     this.updateJump();
     if (on) {
       // Step boxes filled while this tab was hidden couldn't scroll; show their newest step now.
@@ -142,7 +282,8 @@ export class TabView {
         this.layout();
         if (this.needsRedraw) this.redraw();
         if (this.pinned) this.scrollToBottom();
-        if (focus) this.term.focus();
+        this.updateComposer();
+        if (focus) this.focusInput();
       });
     }
   }
@@ -182,9 +323,10 @@ export class TabView {
     this.host.style.height = Math.max(paneH - 4, min * cell) + 'px';
     try { this.fit.fit(); } catch { /* not ready */ }
     this.send({ type: 'resize', cols: this.term.cols, rows: this.term.rows });
+    if (this.composing) this.updateComposer();
   }
 
-  dispose() { this.term.dispose(); this.logEl.remove(); this.jumpEl.remove(); this.host.remove(); }
+  dispose() { clearTimeout(this.hideTimer); clearTimeout(this.holdTimer); this.term.dispose(); this.logEl.remove(); this.jumpEl.remove(); this.host.remove(); this.composerEl.remove(); }
 
   // ---------- transcript ----------
   reset(entries) {
@@ -340,11 +482,12 @@ export class TabView {
     this.dialog = d;
     this.dialogEl.replaceChildren();
     this.dialogEl.hidden = !d;
+    this.updateComposer();
     if (!d) return;
     this.dialogEl.append(dialogCard(d, {
       onPick: (index) => this.send({ type: 'dialog-pick', index, sig: d.sig }),
       onCancel: () => this.send({ type: 'dialog-cancel', sig: d.sig }),
-      onType: () => this.term.focus(),
+      onType: () => this.focusInput(),
     }));
     if (this.pinned) this.glideToBottom();
   }
@@ -399,6 +542,7 @@ export class TabView {
     const changed = mode !== this.mode || cwd !== this.cwd;
     this.mode = mode; this.cwd = cwd; this.agent = agent || 'claude'; this.linked = !!linked;
     if (changed) this.refreshEmpty();
+    this.updateComposer();
   }
 
   /** Redraw the start screen (folder changed, or setup info arrived) if that's what this tab shows. */

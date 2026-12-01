@@ -3,12 +3,12 @@
   "version": "0.4.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/j-east/super-ui-claude-code.git"
+    "url": "git+https://github.com/j-east/super-ui.git"
   },
-  "homepage": "https://github.com/j-east/super-ui-claude-code#readme",
+  "homepage": "https://github.com/j-east/super-ui#readme",
   "private": true,
   "type": "module",
-  "description": "Claude Code Super UI: rendered transcript on top, live terminal below",
+  "description": "Super UI: rendered transcript on top, live terminal below",
   "bin": {
     "claude-pane": "bin/claude-pane"
   },
@@ -47,7 +47,7 @@
   "author": "j-east",
   "build": {
     "appId": "world.pathwriter.claude-super-ui",
-    "productName": "Claude Code Super UI",
+    "productName": "Super UI",
     "directories": {
       "output": "dist.noindex/electron",
       "buildResources": "electron/resources"
@@ -65,7 +65,7 @@
         "nsis",
         "zip"
       ],
-      "artifactName": "Claude-Code-Super-UI-${version}-win-${arch}.${ext}",
+      "artifactName": "Super-UI-${version}-win-${arch}.${ext}",
       "icon": "electron/resources/icon.png"
     },
     "nsis": {

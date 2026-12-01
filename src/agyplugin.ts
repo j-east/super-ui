@@ -17,7 +17,7 @@ const NAME = 'super-ui-registrar';
 const pluginDir = (root: string) => path.join(root, '.agents', 'plugins', NAME);
 
 /** Told to an Antigravity session once, when it starts in one of our tabs. */
-const NOTE = 'This session runs inside Claude Code Super UI, an app where the user runs several coding-agent sessions side by side in this project. ' +
+const NOTE = 'This session runs inside Super UI, an app where the user runs several coding-agent sessions side by side in this project. ' +
   'An observer called the Registrar keeps a record of what those sessions have decided and what each one is doing. ' +
   'At the start of any task where you will create, change, send or decide something, call the check_record tool of the "registrar" MCP server once before you begin, passing a few words about the task. ' +
   'It is instant and read-only. It returns anything flagged for this session, what the other sessions are doing and which files they have changed, and the decisions related to your task. ' +
@@ -27,7 +27,7 @@ const NOTE = 'This session runs inside Claude Code Super UI, an app where the us
 
 // Runs under the app's own Node, started by agy. `serve`: an MCP server on stdin/stdout that passes each
 // message to this tab's address on the app. `hook`: answers one of agy's lifecycle hooks.
-const BRIDGE = String.raw`// Written by Claude Code Super UI at every start. Edits here are overwritten.
+const BRIDGE = String.raw`// Written by Super UI at every start. Edits here are overwritten.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,7 +62,7 @@ async function serve() {
     if (m.method === 'initialize') out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'registrar', version: '1' } } });
     else if (m.method === 'tools/list') out({ jsonrpc: '2.0', id: m.id, result: { tools: [] } });
     else if (m.method === 'ping') out({ jsonrpc: '2.0', id: m.id, result: {} });
-    else out({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Not available outside Claude Code Super UI' } });
+    else out({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Not available outside Super UI' } });
   };
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (d) => {
@@ -109,12 +109,12 @@ function pluginFiles(dir: string): Record<string, string> {
   const run = `${env ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}${quote(node)} ${quote(bridge)} hook`;
   const hook = { type: 'command', command: run, timeout: 5 };
   return {
-    'plugin.json': JSON.stringify({ name: NAME, version: '1.0.0', author: 'Claude Code Super UI' }, null, 2),
+    'plugin.json': JSON.stringify({ name: NAME, version: '1.0.0', author: 'Super UI' }, null, 2),
     'mcp_config.json': JSON.stringify({ mcpServers: { registrar: { command: node, args: [bridge], ...(env ? { env } : {}) } } }, null, 2),
     'hooks.json': JSON.stringify({ [NAME]: { SessionStart: [hook], PreInvocation: [hook] } }, null, 2),
     'bridge.mjs': BRIDGE,
     'note.txt': NOTE,
-    '.gitignore': '# Placed by Claude Code Super UI for this computer only (Session menu: Disconnect Antigravity removes it).\n*\n',
+    '.gitignore': '# Placed by Super UI for this computer only (Session menu: Disconnect Antigravity removes it).\n*\n',
   };
 }
 

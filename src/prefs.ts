@@ -8,9 +8,11 @@ import { DATA_DIR } from './platform.js';
 
 const FILE = path.join(DATA_DIR, 'prefs.json');
 export const DEFAULT_SCHEDULING = '30-minute blocks on weekdays during working hours, in the next free slots this week, on my main calendar.';
-let prefs: { scheduling?: string; trusted?: string[]; ownTrusted?: boolean } = {};
+let prefs: { scheduling?: string; trusted?: string[]; ownTrusted?: boolean; grokbotAgent?: string } = {};
 try { prefs = JSON.parse(fs.readFileSync(FILE, 'utf8')) ?? {}; } catch { /* first run */ }
 
+/** Which Grok Bot agent gets what you hand over ("grokbotAgent" in prefs.json, an id from a Grok Bot agent link). Empty: its main agent. */
+export const grokbotAgent = () => (typeof prefs.grokbotAgent === 'string' ? prefs.grokbotAgent.trim() : '');
 export const scheduling = () => (typeof prefs.scheduling === 'string' && prefs.scheduling.trim()) || DEFAULT_SCHEDULING;
 const save = () => {
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(prefs, null, 2), { mode: 0o600 }); } catch { /* ignore */ }

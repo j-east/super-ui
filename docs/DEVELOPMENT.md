@@ -1,4 +1,4 @@
-# Building and hacking on Claude Code Super UI
+# Building and hacking on Super UI
 
 Everything a developer needs: building from source, how the pieces fit, and the test loop. For what the app
 does and how to install it, see the [README](../README.md).
@@ -9,13 +9,13 @@ Requirements: macOS 13 or later, [Node.js](https://nodejs.org) 20+, Xcode comman
 (`xcode-select --install`), and [Claude Code](https://claude.com/claude-code).
 
 ```sh
-git clone https://github.com/j-east/super-ui-claude-code.git
-cd super-ui-claude-code
+git clone https://github.com/j-east/super-ui.git
+cd super-ui
 npm install
 npm run build:app
 ```
 
-That builds `Claude Code Super UI.app`, installs it in `~/Applications` and registers it with Spotlight.
+That builds `Super UI.app`, installs it in `~/Applications` and registers it with Spotlight.
 Open it like any other app.
 
 To build a self-contained copy for another Mac (Node and everything else bundled, nothing to install):
