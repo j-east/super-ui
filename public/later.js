@@ -50,7 +50,32 @@ export function initLater({ send, box, claudeTabs, tidyBtn }) {
   sched.onclick = () => { sdText.value = scheduling; sd.showModal(); sdText.focus(); };
   head.append(toggle, wrap);
   const list = h('div', 'later-list');
-  box.append(head, list);
+  // Drag the tray's top edge to give it more or less of the sidebar; double-click goes back to fitting its contents.
+  const grip = h('div', 'later-grip');
+  grip.title = 'Drag to resize. Double-click to reset.';
+  const setH = (px) => {
+    if (px) { box.style.setProperty('--later-h', `${px}px`); box.style.setProperty('--later-max', 'calc(100% - 120px)'); }
+    else { box.style.removeProperty('--later-h'); box.style.removeProperty('--later-max'); }
+  };
+  const savedH = Number(localStorage.getItem('laterH'));
+  if (savedH >= 60) setH(savedH);
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add('drag');
+    const bottom = box.getBoundingClientRect().bottom;
+    let px = 0;
+    const move = (ev) => { px = Math.round(Math.max(60, bottom - ev.clientY)); setH(px); };
+    const stop = () => {
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', stop); grip.removeEventListener('pointercancel', stop);
+      grip.classList.remove('drag');
+      if (px) { try { localStorage.setItem('laterH', String(px)); } catch { /* private mode */ } }
+    };
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', stop); grip.addEventListener('pointercancel', stop);
+  });
+  grip.addEventListener('dblclick', () => { setH(0); try { localStorage.removeItem('laterH'); } catch { /* private mode */ } });
+  box.append(grip, head, list);
   toggle.onclick = () => { open = !open; localStorage.setItem('later-open', open ? '1' : '0'); render(); };
   tidyBtn.onclick = () => review();
 
@@ -62,6 +87,7 @@ export function initLater({ send, box, claudeTabs, tidyBtn }) {
     head.hidden = !items.length;
     wrap.hidden = !items.some((it) => it.digested !== false);
     list.hidden = !open || !items.length;
+    box.classList.toggle('later-open', open && items.length > 0);
     list.replaceChildren();
     for (const it of items) {
       const loose = it.loose ?? [];

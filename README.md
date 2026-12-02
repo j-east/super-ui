@@ -5,9 +5,8 @@
 <h1 align="center">Super UI</h1>
 
 <p align="center">
-  <b>Run a whole team of Claudes. Lose track of none of them.</b><br>
-  One window for your coding agents: Claude Code first, Antigravity and Codex beside it.<br>
-  The desktop app that turns a row of terminal windows into a workshop you can actually see.
+  <b>Run a whole team of coding agents. Lose track of none of them.</b><br>
+  One window for Claude Code, with Antigravity and Codex beside it, and a quick way to pass work between them.
 </p>
 
 <p align="center">
@@ -143,14 +142,22 @@ The Steward works from a small folder of its own that the app makes for each wor
 Claude Code asks whether you trust that folder. Say yes once and the app answers that question for its
 own folders from then on.
 
-## Not only Claude: Antigravity
+## More than one kind of agent
 
-Start Google Antigravity's command-line agent (`agy`) in a tab and it gets the same treatment: the
-conversation rendered above its terminal, a tab that names itself, question cards, the inbox, the
-Registrar reading along, and its place in your workspace when you reopen it. Antigravity tabs carry a
-◆ where Claude tabs carry a ✳. If `agy` is installed, the start screen has a **Launch Antigravity**
-button; typing `agy` in any tab's terminal works too. You can ask the Steward to open a session in
-Antigravity by name.
+Claude Code is the full citizen here. Two other command-line agents can sit in the same window, and you
+can pass work between all three.
+
+**Send to another agent.** The text box has a **Send to ▾** menu. Pick Claude, Antigravity or Codex and a
+new tab opens in the same folder running that agent, with what you wrote and a short summary of the current
+session typed in. Nothing is sent until you press Enter there. Use it for a second opinion: one agent
+builds the pitch deck, another reviews it. The summary goes to whoever runs the agent you picked once you
+send it, so read it first.
+
+**Antigravity.** Start Google Antigravity's command-line agent (`agy`) in a tab and it gets the same
+treatment as Claude: the conversation rendered above its terminal, the text box, a tab that names itself,
+question cards, the inbox, the Registrar reading along, and its place in your workspace when you reopen
+it. Antigravity tabs carry a ◆ where Claude tabs carry a ✳. If `agy` is installed, the start screen has a
+**Launch Antigravity** button; typing `agy` in any tab's terminal works too.
 
 To let Antigravity sessions in a project check the Registrar's record and receive its heads-ups, open
 **↻ Session** in an Antigravity tab and choose **Connect Antigravity to the Registrar**. That puts one
@@ -163,21 +170,16 @@ connected the tool; from the second turn it is there.
 conversation rendered above the terminal, a label, a place in your workspace and a resume when you reopen
 it. That is all so far: it was written from Codex's published log format and has not been run against
 Codex itself. Question cards, the text box and the terminal's auto-fit do not know Codex's screen yet.
+If you use Codex, this is the best place to [help](#help-make-it-good).
 
-**Send to another agent.** The text box has a **Send to ▾** menu. Pick Claude, Antigravity or Codex and a
-new tab opens in the same folder running that agent, with what you wrote and a short summary of the current
-session typed in. Nothing is sent until you press Enter there. Choosing an agent means that summary goes
-to whoever runs it once you send, so read it first.
-
-**Grok Bot (Mac).** If the Grok Bot app is installed, the same menu offers **Grok Bot ↗**: it
+**Grok Bot (Mac).** If the Grok Bot app is installed, the Send to menu also offers **Grok Bot ↗**: it
 opens Grok Bot with what you wrote typed in for its main agent, and you send it there. Sessions are told
 Grok Bot is on this computer and can hand it a task the same way, which suits anything that should run on
-a schedule. It is one way only: what Grok Bot does with the task is read in Grok Bot. Sessions hear about
-Grok Bot, Antigravity and Codex only when each is actually installed.
+a schedule. It is one way only: what Grok Bot does with the task is read in Grok Bot.
 
-This is new and narrower than the Claude side. Lanes, Hand off, Split in two, Lunatic mode and the
-Resume lists are Claude only for now. Labels, digests and the
-Registrar itself still run on your Claude account, so Claude Code needs to be installed either way.
+The app only mentions an agent, to you or to your sessions, when that agent is installed. Lanes, Hand
+off, Split in two, Lunatic mode and the Resume lists are Claude only for now. Labels, digests and the
+Registrar itself run on your Claude account, so Claude Code needs to be installed either way.
 
 ## Get started in two minutes
 
@@ -212,17 +214,25 @@ The app is free. It runs on your own Claude subscription. The tab labels and the
 amount of extra usage on your account, and you can switch either off.
 
 **Is my work private?**
-Everything runs on your own computer. Four features send anything anywhere: tab labels, the Registrar,
-closing or tidying tabs and Find a session (those two only when you use them). Each sends short excerpts of your sessions (your requests, the files changed, Claude's latest replies) to
-Claude on your own account, the same place your sessions already go. The Registrar's record is stored on
-your computer. Turn the Registrar off with the switch in its panel; see the
-[developer notes](docs/DEVELOPMENT.md) for the settings that turn off labels.
+The app runs on your computer and all data is sent through your normal AI providers.
+
+On top of that, the app does two things you should know about:
+
+- **It uses your own Claude account for its background help.** To name a tab, keep the Registrar's
+  record, check a closing tab for loose ends or find an old session, it sends Claude a short excerpt of
+  the session: your requests, the files changed and the latest replies. This is the same account and the
+  same place your Claude sessions already go. The record itself stays on your computer. You can switch
+  the Registrar off in its panel, and labels off in the settings described in the
+  [developer notes](docs/DEVELOPMENT.md).
+- **It shares a session with another agent only when you ask.** **Send to** types your text and a
+  summary of the current session into the agent you picked, and waits. Nothing reaches that agent's
+  maker until you press Enter. **Grok Bot ↗** works the same way with the Grok Bot app.
 
 **Is this made by Anthropic?**
-No. This is an independent project. It is not made or endorsed by Anthropic or by Google. "Claude" and
+No. This is an independent project. It is not made or endorsed by Anthropic, Google or OpenAI. "Claude" and
 "Claude Code" are Anthropic's trademarks; "Antigravity" and "Gemini" are Google's; "Codex" is OpenAI's. Grok Bot is a separate product that belongs to its own maker.
 
-**What happens to my Antigravity sessions' text?**
+**What happens to my Antigravity and Codex sessions' text?**
 The same as with Claude sessions: short excerpts go to Claude on your own account for the tab label,
 the Registrar and the close digest. If a project's text must not reach Anthropic, turn labels and the
 Registrar off (see the [developer notes](docs/DEVELOPMENT.md)) before you open it here.
@@ -256,17 +266,43 @@ On Windows, use `Ctrl+Shift` where the Mac uses `⌘` (so `Ctrl+Shift+T` for a n
 | `⌘\` | Split view |
 | `⌥⌘S` / `⌥⌘O` | Name this workspace / open a saved one |
 
+## Help make it good
+
+Pull requests are encouraged. This started as one person's daily tool and it gets better fastest when
+the people who use it fix what annoys them. You do not need permission or an issue first for a small
+fix: open the PR.
+
+Good places to start:
+
+- **Codex.** The support was written from documentation by someone who does not run Codex. If you do,
+  one session will show what is wrong, and question cards and the text box are still to do.
+- **Windows.** New and lightly tested. Bug reports with steps are as welcome as fixes.
+- **Another agent.** Each agent is a small module that finds its session log and reads its lines
+  (`src/agy.ts` and `src/codex.ts` are the two examples). Gemini CLI, opencode and others would fit the
+  same shape.
+- **Anything that broke after an update** of Claude Code, Antigravity or Codex. The app reads their
+  screens and logs, so these are usually small, well-defined fixes.
+
+For a larger change, open an issue first so we can agree on the shape before you spend the time.
+`npm run smoke` runs the end-to-end check, and CI runs it on Windows. Not sure where something lives?
+[Ask](https://github.com/j-east/super-ui/issues).
+
 ## For developers
 
 It's a thin native window (Swift on Mac, Electron on Windows) around a small Node server that runs one
-real terminal per tab and follows Claude Code's session files. No Agent SDK, no hooks, no worktrees.
+real terminal per tab and follows each agent's session files. No Agent SDK, no worktrees, and nothing
+written to your global settings: what a session needs is passed on its command line.
 Building from source, the architecture, and the test loop are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+An experimental **phone view** is in the code and switched off: your open sessions as a list on your
+phone, over your own Tailscale network, to read, answer and message. It needs `"phoneView": true` in the
+app's `prefs.json` before it appears at all. `src/remote.ts` explains what it can and cannot do.
 
 ## Status
 
-Version 0.4, used daily by its author, and young. It reads Claude Code's screen and session files, which
-Anthropic can change at any time, so a Claude Code update can break a feature until this catches up.
-The same goes for Antigravity and Google.
+Version 0.5, used daily by its author, and young. It reads the screens and session files of Claude Code,
+Antigravity and Codex, which Anthropic, Google and OpenAI can change at any time, so an update to any of
+them can break a feature until this catches up.
 
 ## License
 

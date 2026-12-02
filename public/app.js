@@ -341,6 +341,35 @@ const toggleSidebar = () => setSidebar(!document.body.classList.contains('side-c
 $('side-btn').onclick = toggleSidebar;
 document.body.classList.toggle('side-collapsed', localStorage.getItem('sideCollapsed') === '1');
 
+// ---------- Phone: the switch for the phone view (src/remote.ts) ----------
+const phoneDlg = document.createElement('dialog');
+phoneDlg.className = 'ws-dialog cu-dialog';
+phoneDlg.innerHTML = `
+  <header><h2>Phone</h2><button class="ws-x" title="Close (Esc)">×</button></header>
+  <section class="cu-body">
+    <p class="ws-muted">See your open sessions on your phone, read them, answer their questions and send them messages. It works only over your own Tailscale network, never the public internet, and the phone cannot type into a terminal, open or close tabs, or change settings.</p>
+    <label class="ph-switch"><input type="checkbox" class="ph-on"> Let my phone connect</label>
+    <p class="ph-state ws-muted"></p>
+    <div class="ph-link" hidden><code></code><button type="button" class="ph-copy">Copy link</button></div>
+    <p class="ph-how ws-muted" hidden>Open this link once on your phone, with Tailscale on. It holds the key, so treat it like a password. After that, add the page to your home screen. If the phone cannot connect, check that Tailscale on this computer allows incoming connections.</p>
+  </section>`;
+document.body.append(phoneDlg);
+phoneDlg.querySelector('.ws-x').onclick = () => phoneDlg.close();
+phoneDlg.addEventListener('click', (e) => { if (e.target === phoneDlg) phoneDlg.close(); });
+phoneDlg.querySelector('.ph-on').onchange = (e) => send({ type: 'remote-set', on: e.target.checked });
+phoneDlg.querySelector('.ph-copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(phoneDlg.querySelector('.ph-link code').textContent); toast('Link copied'); } catch { toast('Could not copy. Select the link and copy it.'); }
+};
+function showPhone(m) {
+  phoneDlg.querySelector('.ph-on').checked = !!m.on;
+  phoneDlg.querySelector('.ph-state').textContent = m.problem || (m.listening ? 'On. Listening on this computer\'s Tailscale address.' : m.on ? 'Starting…' : 'Off. Nothing is listening.');
+  phoneDlg.querySelector('.ph-link').hidden = phoneDlg.querySelector('.ph-how').hidden = !m.link;
+  phoneDlg.querySelector('.ph-link code').textContent = m.link || '';
+  $('phone-btn').classList.toggle('on', !!m.listening);
+  if (m.on && !m.listening && !m.problem && phoneDlg.open) setTimeout(() => send({ type: 'remote-get' }), 700);
+}
+$('phone-btn').onclick = () => { if (!phoneDlg.open) phoneDlg.showModal(); send({ type: 'remote-get' }); };
+
 // Drag the edge of the tab list to resize it; double-click to go back to the default width.
 {
   const grip = $('side-grip');
@@ -622,6 +651,7 @@ const later = initLater({ send, box: $('later'), tidyBtn: $('tidy-btn'), claudeT
 function onMessage(m) {
   if (m.type === 'hello') {
     home = m.home;
+    $('phone-btn').hidden = !m.phoneView;
     document.documentElement.dataset.os = m.platform === 'win32' ? 'win' : 'mac';
     for (const v of views.values()) v.dispose();
     views.clear(); active = null; recent.length = 0;
@@ -638,6 +668,7 @@ function onMessage(m) {
   if (m.type === 'welcome') { setWelcomeInfo(m); document.body.classList.toggle('has-grokbot', !!m.grokbot); document.body.classList.toggle('has-agy', !!m.antigravity); document.body.classList.toggle('has-codex', !!m.codex); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'found-sessions') { setFound(m); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'toast') { toast(m.text); return; }
+  if (m.type === 'remote') { showPhone(m); return; }
   if (m.type === 'pick-folder') { native?.postMessage({ type: 'choose-folder', tab: m.tab, cwd: m.cwd }); return; }
   if (m.type === 'workspace-name') { // this window is a workspace: the button becomes it, and opens its properties
     workspaces.setCurrent(m.name);

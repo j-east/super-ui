@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1e1f1c">
+<title>Super UI</title>
+<style>
+  :root { --bg: #272822; --panel: #1e1f1c; --text: #f8f8f2; --muted: #a59f85; --line: #3e3d32; --accent: #8cb4ff; --user: #34352d; --ok: #a6e22e; --err: #f92672; --inline: #b1b9f9; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+  header { flex: none; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 10px) 14px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { flex: 1; margin: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+  button { font: inherit; color: inherit; }
+  #back { border: 0; background: none; color: var(--accent); font-size: 16px; padding: 4px 6px 4px 0; }
+  main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 0 16px; }
+  .group { padding: 14px 16px 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none; padding: 12px 16px; }
+  .row:active { background: var(--user); }
+  .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); opacity: .5; }
+  .dot.waiting { background: var(--accent); opacity: 1; }
+  .dot.working { background: var(--ok); opacity: 1; }
+  .row-text { flex: 1; min-width: 0; }
+  .row-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-sub { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .empty { padding: 40px 24px; text-align: center; color: var(--muted); }
+  .msg { padding: 4px 16px; overflow-wrap: anywhere; }
+  .msg.user { margin: 12px 12px; padding: 10px 14px; background: var(--user); border-radius: 12px; white-space: pre-wrap; }
+  .msg.note, .msg.recap { margin: 8px 16px; padding: 6px 12px; border-left: 2px solid var(--line); color: var(--muted); font-size: 14px; white-space: pre-wrap; }
+  .msg.tool { color: var(--muted); font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 1px 16px; }
+  .msg.assistant p { margin: .6em 0; }
+  .msg.assistant :not(pre) > code { font: 13px ui-monospace, Menlo, monospace; background: var(--panel); padding: 1px 5px; border-radius: 4px; color: var(--inline); }
+  .msg.assistant pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; font: 13px/1.45 ui-monospace, Menlo, monospace; }
+  .msg.assistant table { border-collapse: collapse; display: block; overflow-x: auto; font-size: 14px; }
+  .msg.assistant th, .msg.assistant td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; }
+  .msg.assistant a { color: var(--accent); }
+  .msg.assistant ul, .msg.assistant ol { padding-left: 22px; }
+  .ask { margin: 12px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 12px; }
+  .ask-text { white-space: pre-wrap; font-size: 14px; margin-bottom: 10px; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+  .ask button { display: block; width: 100%; text-align: left; margin-top: 8px; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 10px 12px; }
+  .ask button:active { border-color: var(--accent); }
+  .ask button small { display: block; color: var(--muted); font-size: 13px; }
+  footer { flex: none; display: flex; gap: 8px; align-items: flex-end; padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px); background: var(--panel); border-top: 1px solid var(--line); }
+  footer[hidden] { display: none; }
+  textarea { flex: 1; min-width: 0; resize: none; max-height: 40vh; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font: inherit; outline: none; }
+  textarea:focus { border-color: var(--accent); }
+  #send { border: 0; border-radius: 12px; background: var(--accent); color: #10131a; font-weight: 600; padding: 9px 16px; }
+  #send:disabled { opacity: .4; }
+  #status { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header><button id="back" hidden>‹ Sessions</button><h1 id="title">Super UI</h1><span id="status"></span></header>
+<main id="main"><div class="empty">Loading…</div></main>
+<footer id="foot" hidden><textarea id="box" rows="1" placeholder="Message this session"></textarea><button id="send">Send</button></footer>
+<script src="/vendor/marked.js"></script>
+<script src="/vendor/purify.js"></script>
+<script>
+// The phone view of Super UI: the sessions open on the computer, like a list of notes. Tap one to read it,
+// answer what it is asking, or send it a message. See src/remote.ts for what this may and may not do.
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+
+// The key arrives once, after the "#" of the link the app shows; it is kept on this phone and taken out of the address.
+const fromLink = new URLSearchParams(location.hash.slice(1)).get('k');
+if (fromLink) { store.set('key', fromLink); history.replaceState(null, '', location.pathname); }
+let key = fromLink || store.get('key') || '';
+
+let open = null;      // tab id of the session being read
+let shown = '';       // what is on screen, to skip redrawing when nothing changed
+let timer = 0;
+
+async function api(path, body) {
+  const r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-key': key, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 403) throw new Error('key');
+  if (r.status === 404) throw new Error('gone');
+  if (!r.ok) throw new Error('refused');
+  return r.json();
+}
+
+const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`; };
+const STATE = { waiting: 'Waiting on you', working: 'Working', idle: 'Idle' };
+
+function showList(data) {
+  $('back').hidden = true; $('foot').hidden = true;
+  $('title').textContent = data.computer || 'Super UI';
+  const sig = JSON.stringify(data.sessions.map((s) => [s.tab, s.name, s.state, Math.round((Date.now() - s.since) / 60000)]));
+  if (sig === shown) return;
+  shown = sig;
+  const main = $('main');
+  main.replaceChildren();
+  if (!data.sessions.length) { main.append(el('div', 'empty', 'No sessions are open on the computer.')); return; }
+  for (const state of ['waiting', 'working', 'idle']) {
+    const rows = data.sessions.filter((s) => s.state === state).sort((a, b) => b.since - a.since);
+    if (!rows.length) continue;
+    main.append(el('div', 'group', `${STATE[state]} · ${rows.length}`));
+    for (const s of rows) {
+      const row = el('button', 'row');
+      const text = el('div', 'row-text');
+      text.append(el('div', 'row-name', s.name), el('div', 'row-sub', `${s.folder} · ${s.agent}${state === 'working' ? '' : ' · ' + ago(s.since)}`));
+      row.append(el('span', 'dot ' + state), text);
+      row.onclick = () => { open = s.tab; shown = ''; tick(); };
+      main.append(row);
+    }
+  }
+}
+
+function showSession(data) {
+  const s = data.session;
+  $('back').hidden = false;
+  $('title').replaceChildren(document.createTextNode(s.name), el('small', '', `${s.folder} · ${s.agent} · ${STATE[s.state]}`));
+  $('foot').hidden = !!s.dialog;
+  const sig = JSON.stringify([data.entries.length, data.entries.at(-1), s.dialog?.sig]);
+  if (sig === shown) return;
+  const first = shown === '';
+  shown = sig;
+  const main = $('main');
+  const atEnd = first || main.scrollHeight - main.scrollTop - main.clientHeight < 80;
+  main.replaceChildren();
+  if (!data.entries.length) main.append(el('div', 'empty', 'Nothing has been said in this session yet.'));
+  for (const e of data.entries) {
+    const m = el('div', 'msg ' + e.kind);
+    if (e.kind === 'assistant' && window.marked && window.DOMPurify) m.innerHTML = DOMPurify.sanitize(marked.parse(e.text), { FORBID_TAGS: ['img', 'style', 'form'] });
+    else m.textContent = e.text;
+    main.append(m);
+  }
+  if (s.dialog) {
+    const card = el('div', 'ask');
+    card.append(el('div', 'ask-text', s.dialog.text + (s.dialog.note ? '\n\n' + s.dialog.note : '')));
+    if (s.dialog.multi) card.append(el('div', 'row-sub', 'This one lets you tick several answers. Answer it on the computer.'));
+    else s.dialog.options.forEach((o, i) => {
+      const b = el('button', '', o.label);
+      if (o.desc) b.append(el('small', '', o.desc));
+      b.onclick = async () => { card.style.opacity = '.5'; try { await api(`sessions/${s.tab}/answer`, { index: i, sig: s.dialog.sig }); } catch { note('That question has changed. Showing the current one.'); } shown = ''; setTimeout(tick, 600); };
+      card.append(b);
+    });
+    main.append(card);
+  }
+  if (atEnd) main.scrollTop = main.scrollHeight;
+}
+
+let noteTimer = 0;
+function note(text) { $('status').textContent = text; clearTimeout(noteTimer); noteTimer = setTimeout(() => { $('status').textContent = ''; }, 4000); }
+
+async function tick() {
+  clearTimeout(timer);
+  try {
+    if (!key) throw new Error('key');
+    if (open) showSession(await api('sessions/' + open)); else showList(await api('sessions'));
+  } catch (e) {
+    if (e.message === 'gone') { open = null; shown = ''; note('That session was closed.'); return tick(); }
+    $('foot').hidden = true; shown = '';
+    $('main').replaceChildren(el('div', 'empty', e.message === 'key'
+      ? 'This phone has no key for the computer, or the key was changed. On the computer, open Super UI, press Phone, and open the link it shows on this phone.'
+      : 'Cannot reach the computer. Check that it is awake, Super UI is open, and Tailscale is on for both this phone and the computer.'));
+  }
+  timer = setTimeout(tick, document.hidden ? 30000 : open ? 2500 : 4000);
+}
+
+$('back').onclick = () => { open = null; shown = ''; tick(); };
+const box = $('box');
+const size = () => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight + 2, innerHeight * .4) + 'px'; };
+box.addEventListener('input', size);
+$('send').onclick = async () => {
+  const text = box.value.trim();
+  if (!text || !open) return;
+  $('send').disabled = true;
+  try { await api(`sessions/${open}/message`, { text }); box.value = ''; size(); note('Sent'); }
+  catch { note('Not sent. The session may be asking a question.'); }
+  $('send').disabled = false;
+  shown = ''; setTimeout(tick, 800);
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+tick();
+</script>
+</body>
+</html>

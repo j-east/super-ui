@@ -20,10 +20,11 @@ import { AGENTS, agentOf } from './agents.js';
 import { agyEntries } from './agy.js';
 import { codexEntries } from './codex.js';
 import { openInGrokBot } from './grokbot.js';
+import { initRemote, remoteStatus, setRemote, type RemoteSession } from './remote.js';
 import { agyConnect, agyDisconnect } from './agyplugin.js';
 import { clearRecordTool, forgetTab, handleNotes, handleRecordTool, recordToolEnv, type LaneRequest } from './recordtool.js';
 import { projectRoot, recordText, initRegistrar, registrarMsg, poke as pokeRegistrar, runNow as runRegistrar, setOn as setRegistrarOn, forgetDecision, closeFlag, takeNotes, dropNote } from './registrar.js';
-import { scheduling, setScheduling, grokbotAgent } from './prefs.js';
+import { scheduling, setScheduling, grokbotAgent, phoneView } from './prefs.js';
 import { findSessions } from './findsession.js';
 import { sessionText } from './steward.js';
 import { findTranscript, parseLine, type Entry } from './transcript.js';
@@ -615,6 +616,21 @@ function openWindow(win: string): void {
 }
 const pendingCwd = new Map<string, string>(); // window id -> folder for its first tab
 
+// ---------- the phone view (remote.ts): what it may see and do ----------
+initRemote({
+  sessions: () => [...tabs.values()].flatMap((t): RemoteSession[] => {
+    const it = t.inboxItem() as any;
+    if (!it || t.role) return []; // the Steward is run from the desk
+    const d = it.dialog;
+    return [{ tab: t.id, name: it.label?.label ?? it.title, folder: path.basename(it.cwd), agent: AGENTS[t.agent].name, state: it.state, since: it.since,
+      dialog: d ? { text: d.text, note: d.note, multi: !!d.multi, sig: d.sig, options: d.options.map((o: any) => ({ label: o.label, desc: o.desc })) } : null }];
+  }),
+  entries: (id) => { const t = tabs.get(id); return t && !t.role ? t.registrarInput()?.entries ?? (t.claudeRunning ? [] : null) : null; },
+  message: (id, text) => { const t = tabs.get(id); if (!t || t.role || !t.claudeRunning || t.hasDialog) return false; t.compose(text); return true; },
+  answer: (id, index, sig) => { const t = tabs.get(id); if (!t || t.role || !t.hasDialog) return false; t.pickDialog(index, sig); return true; },
+  file: (p) => staticFile(p),
+});
+
 // ---------- http ----------
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
@@ -707,7 +723,7 @@ server.on('upgrade', (req, sock, head) => {
     for (const t of windowTabs(win)) movedFrom.delete(t.id);
     clearTimeout(windowIdle.get(win));
     windowIdle.delete(win);
-    send(ws, { type: 'hello', home: os.homedir(), platform: process.platform });
+    send(ws, { type: 'hello', home: os.homedir(), platform: process.platform, phoneView: phoneView() });
     const mine = [...tabs.values()].filter((t) => t.windowId === win);
     for (const tab of mine) send(ws, { ...tab.snapshot(), tab: tab.id });
     send(ws, inboxMsg());
@@ -773,6 +789,9 @@ server.on('upgrade', (req, sock, head) => {
       }
       if (m.type === 'welcome') { sendWelcome(ws, !!m.fresh); return; }
       if (m.type === 'steward') { openSteward(win); return; }
+      if ((m.type === 'remote-get' || m.type === 'remote-set') && !phoneView()) return;
+      if (m.type === 'remote-get') { send(ws, { type: 'remote', ...remoteStatus() }); return; }
+      if (m.type === 'remote-set') { setRemote(!!m.on); send(ws, { type: 'remote', ...remoteStatus() }); return; }
       if (m.type === 'find-session' && typeof m.q === 'string' && m.q.trim()) { // described in words; a headless Sonnet run looks for it
         const q = m.q.trim().slice(0, 500);
         void findSessions(q, workspaceFolders(win)).then((results) => {

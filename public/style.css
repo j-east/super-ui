@@ -230,8 +230,8 @@ details.tool { counter-reset: call; }
 .queue.sending .queued { opacity: .5; cursor: progress; }
 
 /* workspaces button + modal (all colors from the theme variables) */
-#ws-btn, #split-btn, #session-btn, #steward-btn { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; color: var(--text); }
-#ws-btn:hover, #split-btn:hover, #session-btn:hover, #steward-btn:hover, #steward-btn.attn { border-color: var(--accent); }
+#ws-btn, #split-btn, #session-btn, #steward-btn, #phone-btn { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; color: var(--text); }
+#ws-btn:hover, #split-btn:hover, #session-btn:hover, #steward-btn:hover, #phone-btn:hover, #steward-btn.attn { border-color: var(--accent); }
 .ws-dialog { width: min(560px, calc(100vw - 48px)); max-height: min(640px, calc(100vh - 80px)); padding: 0;
   background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px;
   box-shadow: 0 24px 70px rgba(0,0,0,.45); overflow: hidden; }
@@ -352,7 +352,7 @@ details.compacted .body { white-space: pre-wrap; font-size: 13px; line-height: 1
 #panes.split .pane.focused .divider { box-shadow: inset 0 2px 0 var(--accent); }
 #no-tabs { position: absolute; inset: 0; z-index: 2; background: var(--bg); padding-top: 30vh; margin-top: 0; }
 .tab.shown { color: var(--text); box-shadow: 0 0 0 1px var(--line) inset; }
-#split-btn.on { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+#split-btn.on, #phone-btn.on { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 #tabbar > button, #tabbar select { flex: none; white-space: nowrap; }
 /* Drop target while dragging a tab inside the window: the half it would go to */
 #drop-hint { position: fixed; z-index: 40; pointer-events: none; border: 2px dashed var(--accent); border-radius: 8px;
@@ -469,6 +469,11 @@ body.side-drag #panes { pointer-events: none; }
 body.side-collapsed #sidebar { width: 40px; }
 #later { flex: none; max-height: 45%; min-width: 0; overflow: hidden; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); padding: 4px 6px 6px; }
 body.side-collapsed #later { display: none; }
+#later { position: relative; }
+#later.later-open { flex: 0 0 var(--later-h, auto); max-height: var(--later-max, 45%); }
+.later-grip { display: none; position: absolute; left: 0; right: 0; top: -1px; height: 7px; cursor: row-resize; z-index: 5; }
+#later.later-open .later-grip { display: block; }
+.later-grip:hover, .later-grip.drag { background: var(--accent); opacity: .35; }
 .later-head { display: flex; align-items: center; gap: 4px; }
 .later-toggle, .later-clean { border: 0; background: none; color: var(--muted); cursor: pointer; height: 26px; border-radius: 6px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
 .later-toggle { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
@@ -566,3 +571,10 @@ body.side-drag #steward-dock .pane { pointer-events: none; }
 body.side-collapsed #tidy-btn { display: none; }
 body.side-collapsed #side-top { margin: 6px 4px 0; }
 .later-head[hidden] { display: none; }
+
+/* Phone dialog */
+.ph-switch { display: flex; align-items: center; gap: 8px; margin: 12px 0 6px; cursor: pointer; }
+.ph-link { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.ph-link code { flex: 1; min-width: 0; font: 12px ui-monospace, Menlo, monospace; background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; overflow-wrap: anywhere; user-select: all; }
+.ph-link button { flex: none; border: 1px solid var(--line); background: none; color: var(--text); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+.ph-link button:hover { border-color: var(--accent); }

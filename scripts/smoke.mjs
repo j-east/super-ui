@@ -41,8 +41,15 @@ if (WIN) {
 } else fs.writeFileSync(path.join(bin, 'claude'), `#!${process.execPath}\n` + fs.readFileSync(fake, 'utf8'), { mode: 0o755 });
 
 const PORT = '47991';
+// The phone view is switched on for this run, on this computer's own address only.
+const RPORT = '47992', RKEY = 'smoke-key-0123456789abcdefghijklmnopqrstuv';
+if (!WIN) {
+  const data = path.join(home, 'Library', 'Application Support', 'claude-pane');
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(data, 'prefs.json'), JSON.stringify({ phoneView: true, remote: true, remoteKey: RKEY }));
+}
 const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming'),
-  PATH: bin + path.delimiter + process.env.PATH, CLAUDE_PANE_PORT: PORT, CLAUDE_PANE_NO_LABELS: '1', CLAUDE_PANE_NO_OPEN: '1' };
+  PATH: bin + path.delimiter + process.env.PATH, CLAUDE_PANE_PORT: PORT, CLAUDE_PANE_NO_LABELS: '1', CLAUDE_PANE_NO_OPEN: '1', CLAUDE_PANE_REMOTE_PORT: RPORT, CLAUDE_PANE_REMOTE_ADDR: '127.0.0.1' };
 if (!WIN) env.SHELL = '/bin/zsh';
 const srv = spawn(process.execPath, [path.join(ROOT, 'build', 'server.js')], { env, cwd: tmp, stdio: ['ignore', 'pipe', 'pipe'] });
 let out = '';
@@ -158,6 +165,27 @@ if (!WIN) {
   const brief = got.slice(got.indexOf('Check the deck'));
   if (/[\x00-\x08\x0b-\x1f]/.test(brief)) throw new Error('the hand-off carried a control character or pressed Enter: ' + JSON.stringify(brief));
   if (!msgs.some((m) => m.type === 'composer-sent' && m.tab === tab)) throw new Error('the text box was not cleared after the hand-off');
+}
+
+// The phone view: its own listener, which answers only with its key and offers only reading, answering and messaging.
+if (!WIN) {
+  const R = `http://127.0.0.1:${RPORT}`;
+  const get = (p, k) => fetch(R + p, { headers: k ? { 'x-key': k } : {} });
+  if ((await get('/')).status !== 200) throw new Error('the phone page is not served');
+  for (const p of ['/app.js', '/index.html', '/api/quit', '/ws', '/mcp/1']) if ((await get(p, RKEY)).status !== 404) throw new Error(`the phone listener serves ${p}`);
+  if ((await get('/api/sessions')).status !== 403 || (await get('/api/sessions', 'wrong')).status !== 403) throw new Error('the phone listener answered without its key');
+  const list = await (await get('/api/sessions', RKEY)).json();
+  const mine = list.sessions.find((x) => x.tab === tab);
+  if (!mine || mine.name !== 'Build the pitch deck.') throw new Error('the phone does not list the session: ' + JSON.stringify(list));
+  if (list.sessions.some((x) => /steward/i.test(x.folder) )) throw new Error('the phone lists the Steward');
+  const one = await (await get(`/api/sessions/${tab}`, RKEY)).json();
+  if (!one.entries.some((e) => e.kind === 'assistant' && e.text.includes('Slide 5 is cropped'))) throw new Error('the phone cannot read the session');
+  const post = (p, body, k = RKEY) => fetch(R + p, { method: 'POST', headers: { 'x-key': k, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if ((await post(`/api/sessions/${tab}/message`, { text: 'no key' }, '')).status !== 403) throw new Error('a message was accepted without the key');
+  if ((await post(`/api/sessions/${tab}/message`, { text: 'From the phone: tighten slide 2.' })).status !== 200) throw new Error('the phone could not send a message');
+  await until('a message from the phone reaches the session', () => { try { return fs.readFileSync(diary, 'utf8').includes('From the phone: tighten slide 2.'); } catch { return false; } });
+  if ((await post(`/api/sessions/${tab}/input`, { data: 'rm -rf x\r' })).status === 200) throw new Error('the phone can type into the terminal');
+  console.log('ok   the phone view lists, reads and messages, only with its key, and offers nothing else');
 }
 
 // While "claude" runs, nothing may be typed for you.

@@ -2,13 +2,14 @@
 // How you like time put on your calendar, in your own words, and the folders you have trusted. The app has no calendar
 // connection of its own; the Steward is a Claude Code session, so it uses whatever calendar
 // connector, MCP server or skill your Claude Code already has, and follows this note.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './platform.js';
 
 const FILE = path.join(DATA_DIR, 'prefs.json');
 export const DEFAULT_SCHEDULING = '30-minute blocks on weekdays during working hours, in the next free slots this week, on my main calendar.';
-let prefs: { scheduling?: string; trusted?: string[]; ownTrusted?: boolean; grokbotAgent?: string } = {};
+let prefs: { scheduling?: string; trusted?: string[]; ownTrusted?: boolean; grokbotAgent?: string; phoneView?: boolean; remote?: boolean; remoteKey?: string } = {};
 try { prefs = JSON.parse(fs.readFileSync(FILE, 'utf8')) ?? {}; } catch { /* first run */ }
 
 /** Which Grok Bot agent gets what you hand over ("grokbotAgent" in prefs.json, an id from a Grok Bot agent link). Empty: its main agent. */
@@ -17,6 +18,16 @@ export const scheduling = () => (typeof prefs.scheduling === 'string' && prefs.s
 const save = () => {
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(prefs, null, 2), { mode: 0o600 }); } catch { /* ignore */ }
 };
+// The phone view (see remote.ts). Experimental, so it is not in the app at all (no button, no listener) unless
+// prefs.json has "phoneView": true. With that, it is still off until you switch it on in the Phone dialog.
+// Its key is made the first time it is needed.
+export const phoneView = () => prefs.phoneView === true;
+export const remoteOn = () => phoneView() && prefs.remote === true;
+export function setRemoteOn(on: boolean): void { prefs.remote = on; save(); }
+export function remoteKey(): string {
+  if (typeof prefs.remoteKey !== 'string' || prefs.remoteKey.length < 32) { prefs.remoteKey = crypto.randomBytes(24).toString('base64url'); save(); }
+  return prefs.remoteKey;
+}
 export function setScheduling(text: string): void {
   prefs.scheduling = text.replace(/\s+/g, ' ').trim().slice(0, 600);
   save();
