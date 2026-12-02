@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/hero.svg" width="420" alt="A window with a conversation above and a terminal below">
+  <img src="docs/hero.svg" width="760" alt="A pixel-art hero in a mask and cape, fist raised, flying past windows for three coding agents">
 </p>
 
 <h1 align="center">Super UI</h1>

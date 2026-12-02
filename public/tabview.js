@@ -163,7 +163,16 @@ export class TabView {
     item('if-codex', '⬡ Codex (experimental)', what, handoff('codex'));
     item('if-grokbot', 'Grok Bot ↗', 'Open Grok Bot with this text typed in (text only, no summary). You send it there. Good for anything that should run on a schedule.',
       () => { if (t.value.trim()) this.send({ type: 'grokbot', text: t.value }); });
-    b.addEventListener('click', (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      menu.hidden = !menu.hidden;
+      if (menu.hidden) return;
+      // Placed against the window, not the terminal pane: a short pane would cut the menu off.
+      const r = b.getBoundingClientRect();
+      menu.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+      menu.style.bottom = `${window.innerHeight - r.top + 6}px`;
+    });
+    window.addEventListener('resize', () => { menu.hidden = true; });
     document.addEventListener('click', () => { menu.hidden = true; });
     g.append(b, menu);
     this.composerEl.append(t, g);
