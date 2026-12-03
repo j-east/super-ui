@@ -92,7 +92,7 @@ export function welcomeEl(view) {
       const titles = w.titles.filter(Boolean).join(' · ');
       row.title = `Reopen ${w.tabs} tab${w.tabs === 1 ? '' : 's'} and resume their sessions` + (titles ? `:\n${w.titles.filter(Boolean).join('\n')}` : '');
       row.append(h('b', null, w.name), h('span', 'wl-rpath wl-titles', `${w.tabs} tab${w.tabs === 1 ? '' : 's'}${titles ? ' · ' + titles : ''}`),
-        h('span', 'wl-ago', ago(Date.parse(w.savedAt))));
+        h('span', 'wl-ago', w.open ? 'open' : `closed ${ago(Date.parse(w.savedAt))}`));
       row.addEventListener('click', () => view.send({ type: 'open-workspace', name: w.name }));
       box.append(row);
     }

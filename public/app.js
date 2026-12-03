@@ -203,11 +203,30 @@ function renderTabs() {
     const head = tabLabel(v) || v.title || v.name;
     main.textContent = v.mark + head + (v.lunatic ? ' 🌀' : '');
     name.append(main);
-    const lanes = members.filter((x) => x !== v).map((x) => x.lane || 'session');
-    if (head !== v.name || lanes.length) {
+    const lanes = members.filter((x) => x !== v);
+    if (head !== v.name) {
       const sub = document.createElement('span'); sub.className = 'tsub';
-      sub.textContent = lanes.length ? `${v.name} · lanes: ${lanes.join(', ')}` : v.name;
+      sub.textContent = v.name;
       name.append(sub);
+    }
+    // Its lanes, listed under it: each one opens the row on that lane.
+    if (lanes.length) {
+      const list = document.createElement('span'); list.className = 'tlanes';
+      for (const x of lanes) {
+        const row = document.createElement('span');
+        row.className = 'tlane' + (x === active ? ' active' : '') + (x.attention ? ' attn' : '');
+        const d = document.createElement('span');
+        d.className = 'tdot' + (x.busy ? ' busy' : '') + (x.attention === 'input' ? ' input' : x.attention ? ' done' : '');
+        const nm = document.createElement('span'); nm.className = 'tlane-name'; nm.textContent = x.lane || 'session';
+        row.append(d, nm);
+        const what = tabLabel(x);
+        if (what) { const w = document.createElement('span'); w.className = 'tlane-what'; w.textContent = what; row.append(w); }
+        row.title = `Lane: ${x.lane || 'session'}${what ? `\n${what}` : ''}`;
+        row.onpointerdown = (e) => e.stopPropagation(); // a click on a lane is not the start of dragging the tab
+        row.onclick = (e) => { e.stopPropagation(); activate(x.id); };
+        list.append(row);
+      }
+      name.append(list);
     }
     const close = document.createElement('button');
     close.className = 'tclose'; close.textContent = '×';
@@ -369,6 +388,205 @@ function showPhone(m) {
   if (m.on && !m.listening && !m.problem && phoneDlg.open) setTimeout(() => send({ type: 'remote-get' }), 700);
 }
 $('phone-btn').onclick = () => { if (!phoneDlg.open) phoneDlg.showModal(); send({ type: 'remote-get' }); };
+
+// ---------- Send to: what another agent should do with this session's work ----------
+const SEND_ASKS = [
+  ['review', 'Review it', 'Review the work described below. Read the files it mentions yourself, then tell me what is wrong, risky or missing. Do not edit anything.'],
+  ['opinion', 'Second opinion', 'Below is where another agent got to. Give me your own take: what would you do differently, and why? Do not edit anything.'],
+  ['continue', 'Carry on from here', 'Pick this work up where it was left off and finish it. Check the current state of the files before changing anything.'],
+  ['own', 'My own words', ''],
+];
+const sendDlg = document.createElement('dialog');
+sendDlg.className = 'ws-dialog cu-dialog st-dialog';
+sendDlg.innerHTML = `
+  <header><h2></h2><button class="ws-x" title="Close (Esc)">×</button></header>
+  <section class="cu-body">
+    <label>What should it do?</label>
+    <div class="st-asks"></div>
+    <textarea class="st-ask" rows="4" spellcheck="true" placeholder="Say what you want from it, in your own words."></textarea>
+    <label>What does it get to read?</label>
+    <div class="st-with">
+      <label><input type="radio" name="st-with" value="summary"> A summary of this session</label>
+      <label><input type="radio" name="st-with" value="last"> Only the last reply</label>
+      <label><input type="radio" name="st-with" value="none"> Nothing, only what I wrote above</label>
+    </div>
+    <p class="ws-muted st-note"></p>
+    <div class="st-foot"><button type="button" class="st-cancel">Cancel</button><button type="button" class="primary st-go"></button></div>
+  </section>`;
+document.body.append(sendDlg);
+{
+  const q = (s) => sendDlg.querySelector(s);
+  const ask = q('.st-ask');
+  let target = null;
+  const pick = (id) => { for (const b of q('.st-asks').children) b.classList.toggle('on', b.dataset.id === id); };
+  for (const [id, label, text] of SEND_ASKS) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.id = id; b.textContent = label;
+    b.onclick = () => { pick(id); if (text) ask.value = text; else { ask.value = ''; } ask.focus(); sync(); };
+    q('.st-asks').append(b);
+  }
+  const sync = () => { q('.st-go').disabled = !ask.value.trim(); };
+  ask.addEventListener('input', () => { if (!SEND_ASKS.some(([, , t]) => t && t === ask.value)) pick('own'); sync(); });
+  const close = () => sendDlg.close();
+  q('.ws-x').onclick = q('.st-cancel').onclick = close;
+  sendDlg.addEventListener('click', (e) => { if (e.target === sendDlg) close(); });
+  const go = () => {
+    if (!target || !ask.value.trim()) return;
+    const include = q('input[name="st-with"]:checked')?.value ?? 'summary';
+    try { localStorage.setItem('sendWith', include); } catch { /* not remembered */ }
+    target.view.send({ type: 'handoff', agent: target.agent, text: ask.value, include });
+    close();
+  };
+  q('.st-go').onclick = go;
+  ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(); } });
+  document.addEventListener('send-to', (e) => {
+    target = e.detail;
+    q('h2').textContent = `Send to ${target.name}`;
+    q('.st-go').textContent = `Open ${target.name}`;
+    q('.st-note').textContent = `${target.name} opens in a new tab in this folder with this typed in. Nothing is sent until you press Enter there, so you can still change it.`;
+    const typed = target.text.trim();
+    if (typed) { ask.value = typed; pick('own'); } else { ask.value = SEND_ASKS[0][2]; pick('review'); }
+    let saved = 'summary';
+    try { saved = localStorage.getItem('sendWith') || saved; } catch { /* default */ }
+    (q(`input[name="st-with"][value="${saved}"]`) ?? q('input[name="st-with"]')).checked = true;
+    sync();
+    if (!sendDlg.open) sendDlg.showModal();
+    ask.focus(); ask.select();
+  });
+}
+
+// ---------- A workspace that looks damaged: offer its last good version before opening ----------
+const fixDlg = document.createElement('dialog');
+fixDlg.className = 'ws-dialog cu-dialog st-dialog';
+fixDlg.innerHTML = `
+  <header><h2></h2><button class="ws-x" title="Close (Esc)">×</button></header>
+  <section class="cu-body">
+    <p class="fx-what"></p>
+    <ul class="ws-titles fx-titles"></ul>
+    <p class="ws-muted">Restoring changes only the list of tabs. The conversations themselves are kept elsewhere and are not touched either way, and what is there now is kept as an earlier version.</p>
+    <div class="st-foot"><button type="button" class="st-cancel fx-keep"></button><button type="button" class="primary fx-go">Restore and open</button></div>
+  </section>`;
+document.body.append(fixDlg);
+{
+  const q = (s) => fixDlg.querySelector(s);
+  let m = null;
+  q('.ws-x').onclick = () => fixDlg.close();
+  fixDlg.addEventListener('click', (e) => { if (e.target === fixDlg) fixDlg.close(); });
+  q('.fx-go').onclick = () => { send({ type: 'open-workspace', name: m.name, restore: m.version }); fixDlg.close(); };
+  q('.fx-keep').onclick = () => { if (!m.unreadable) send({ type: 'open-workspace', name: m.name, restore: 'keep' }); fixDlg.close(); };
+  document.addEventListener('workspace-damaged', (e) => {
+    m = e.detail;
+    const d = new Date(m.savedAt);
+    const at = d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    q('h2').textContent = `"${m.name}" may have lost its tabs`;
+    q('.fx-what').textContent = m.unreadable
+      ? `Its file cannot be read. The last version that could, from ${at}, had these ${m.tabs} conversations:`
+      : `It holds no conversations now. The version before, from ${at}, had these ${m.tabs}:`;
+    q('.fx-titles').replaceChildren(...m.titles.slice(0, 12).map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+    q('.fx-keep').textContent = m.unreadable ? 'Cancel' : 'Open it as it is';
+    if (!fixDlg.open) fixDlg.showModal();
+  });
+}
+
+// ---------- Grok Bot: where your bots stand, a new task, and the offer a session can make ----------
+const gbDlg = document.createElement('dialog');
+gbDlg.className = 'ws-dialog cu-dialog st-dialog';
+gbDlg.innerHTML = `
+  <header><h2>Grok Bot</h2><button class="ws-x" title="Close (Esc)">×</button></header>
+  <section class="cu-body">
+    <label>Your bots</label>
+    <div class="gb-bots"></div>
+    <label>Give one a new task</label>
+    <select class="gb-pick"></select>
+    <textarea class="st-ask gb-text" rows="5" spellcheck="true" placeholder="What to do, how often, where the result should go, and when to stop. It knows nothing about this session and cannot see this computer's files."></textarea>
+    <p class="gb-count"></p>
+    <p class="ws-muted st-note">Grok Bot opens with this typed in for that bot. Nothing is sent until you send it there. None of this session goes along.</p>
+    <div class="st-foot"><button type="button" class="gb-draft" title="Asks the agent in this tab to write the brief from what you have been working on. It comes back as an offer you can read and change.">Have this session write it</button><button type="button" class="st-cancel">Cancel</button><button type="button" class="primary gb-go">Open Grok Bot</button></div>
+  </section>`;
+const gbOffers = document.createElement('div');
+gbOffers.id = 'gb-offers';
+document.body.append(gbDlg, gbOffers);
+{
+  const q = (s) => gbDlg.querySelector(s);
+  const text = q('.gb-text'), pick = q('.gb-pick');
+  let bots = [], main = '', from = null, want = '';
+  const agoShort = (at) => {
+    const m = Math.max(0, Math.round((Date.now() - at) / 60000));
+    return !at ? '' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 60 * 24 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+  };
+  const sync = () => {
+    const n = text.value.trim().length;
+    q('.gb-count').textContent = `${n} / 1000`;
+    q('.gb-count').classList.toggle('over', n > 1000);
+    q('.gb-go').disabled = !n || n > 1000;
+  };
+  const render = () => {
+    const attn = bots.filter((b) => b.waiting || b.unread).length;
+    $('grokbot-btn').textContent = attn ? `⚡ Grok Bot · ${attn}` : '⚡ Grok Bot';
+    $('grokbot-btn').classList.toggle('attn', attn > 0);
+    const box = q('.gb-bots');
+    box.replaceChildren();
+    if (!bots.length) { const p = document.createElement('p'); p.className = 'ws-muted'; p.textContent = 'No bots found. Open Grok Bot once so it can save its list.'; box.append(p); }
+    for (const b of bots) {
+      const row = document.createElement('div');
+      row.className = 'gb-bot' + (b.waiting || b.unread ? ' attn' : '');
+      const mainEl = document.createElement('div'); mainEl.className = 'gb-main';
+      const name = document.createElement('div');
+      const nm = document.createElement('span'); nm.className = 'gb-name'; nm.textContent = b.name;
+      name.append(nm);
+      if (b.waiting || b.unread) { const c = document.createElement('span'); c.className = 'gb-chip'; c.textContent = b.waiting ? 'waiting on you' : `${b.unread} unread`; name.append(c); }
+      const last = document.createElement('div'); last.className = 'gb-last';
+      last.textContent = [agoShort(b.at), b.last || b.about].filter(Boolean).join(' · ');
+      last.title = b.last || b.about;
+      mainEl.append(name, last);
+      const open = document.createElement('button'); open.type = 'button'; open.textContent = 'Open'; open.title = 'Show this bot in Grok Bot';
+      open.onclick = () => send({ type: 'grokbot-show', bot: b.id });
+      const task = document.createElement('button'); task.type = 'button'; task.textContent = 'New task';
+      task.onclick = () => { pick.value = b.id; text.focus(); };
+      row.append(mainEl, open, task);
+      box.append(row);
+    }
+    const keep = want || pick.value || main;
+    pick.replaceChildren();
+    for (const b of bots) { const o = document.createElement('option'); o.value = b.id; o.textContent = b.about ? `${b.name}: ${b.about.slice(0, 70)}` : b.name; pick.append(o); }
+    if (!bots.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'Its main bot'; pick.append(o); }
+    if ([...pick.options].some((o) => o.value === keep)) pick.value = keep;
+    want = '';
+  };
+  const show = (detail = {}) => {
+    from = detail.view ?? null;
+    text.value = (detail.text ?? '').trim();
+    sync();
+    send({ type: 'grokbot-list' });
+    if (!gbDlg.open) gbDlg.showModal();
+    if (text.value) text.focus();
+  };
+  const close = () => gbDlg.close();
+  q('.ws-x').onclick = q('.st-cancel').onclick = close;
+  gbDlg.addEventListener('click', (e) => { if (e.target === gbDlg) close(); });
+  text.addEventListener('input', sync);
+  // Messages go by way of a tab; any open one will do when the form was opened from the top bar.
+  const via = () => from ?? focused?.view ?? [...views.values()][0];
+  q('.gb-go').onclick = () => { via()?.send({ type: 'grokbot', text: text.value, bot: pick.value }); close(); };
+  q('.gb-draft').onclick = () => { const v = from ?? focused?.view; if (!v) return; v.send({ type: 'grokbot-draft', about: text.value }); close(); v.focusInput?.(); };
+  $('grokbot-btn').onclick = () => show();
+  document.addEventListener('grokbot-form', (e) => show(e.detail));
+  document.addEventListener('grokbots', (e) => { bots = e.detail.bots ?? []; main = e.detail.main ?? ''; render(); });
+  // A session saw work that suits Grok Bot: a card with the choice. It stays until you take it or dismiss it.
+  document.addEventListener('grokbot-offer', (e) => {
+    const m = e.detail;
+    const card = document.createElement('div'); card.className = 'gb-offer';
+    const b = document.createElement('b'); b.textContent = '⚡ This could go to Grok Bot';
+    const sp = document.createElement('span'); sp.textContent = m.title; sp.title = m.text;
+    const row = document.createElement('div');
+    const no = document.createElement('button'); no.type = 'button'; no.textContent = 'Not now'; no.onclick = () => card.remove();
+    const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'primary'; yes.textContent = 'Look at it';
+    yes.onclick = () => { card.remove(); show({ view: views.get(m.tab), text: m.text }); };
+    row.append(no, yes); card.append(b, sp, row);
+    gbOffers.append(card);
+    while (gbOffers.children.length > 3) gbOffers.firstChild.remove();
+  });
+}
 
 // Drag the edge of the tab list to resize it; double-click to go back to the default width.
 {
@@ -665,10 +883,12 @@ function onMessage(m) {
   if (m.type === 'later') { later.setItems(m.items, m.scheduling); return; }
   if (m.type === 'cleanup') { later.setRows(m.rows); return; }
   if (m.type === 'registrar') { registrar.setState(m); return; }
-  if (m.type === 'welcome') { setWelcomeInfo(m); document.body.classList.toggle('has-grokbot', !!m.grokbot); document.body.classList.toggle('has-agy', !!m.antigravity); document.body.classList.toggle('has-codex', !!m.codex); for (const v of views.values()) v.refreshEmpty(); return; }
+  if (m.type === 'welcome') { setWelcomeInfo(m); document.body.classList.toggle('has-grokbot', !!m.grokbot); $('grokbot-btn').hidden = !m.grokbot; if (m.grokbot) send({ type: 'grokbot-list' }); document.body.classList.toggle('has-agy', !!m.antigravity); document.body.classList.toggle('has-codex', !!m.codex); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'found-sessions') { setFound(m); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'toast') { toast(m.text); return; }
   if (m.type === 'remote') { showPhone(m); return; }
+  if (m.type === 'grokbots' || m.type === 'grokbot-offer' || m.type === 'workspace-damaged') { document.dispatchEvent(new CustomEvent(m.type, { detail: m })); return; }
+  if (m.type === 'grokbot-sent') { const v = views.get(m.tab); if (v?.input) { v.input.value = ''; v.sizeComposer?.(); } return; }
   if (m.type === 'pick-folder') { native?.postMessage({ type: 'choose-folder', tab: m.tab, cwd: m.cwd }); return; }
   if (m.type === 'workspace-name') { // this window is a workspace: the button becomes it, and opens its properties
     workspaces.setCurrent(m.name);

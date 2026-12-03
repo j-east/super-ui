@@ -148,7 +148,7 @@ export function initWorkspaces({ send, tabs, activeId, onClose, tilde = (p) => p
       const info = h('button', 'ws-info');
       info.title = 'Open these tabs in this window and resume their Claude sessions';
       const top = h('div', 'ws-top');
-      top.append(h('b', null, w.name), h('span', 'ws-muted', `${w.tabs} tab${w.tabs === 1 ? '' : 's'} · ${when(w.savedAt)}`));
+      top.append(h('b', null, w.name), h('span', 'ws-muted', `${w.tabs} tab${w.tabs === 1 ? '' : 's'} · ${w.open ? 'open in a window now' : `closed ${when(w.savedAt)}`}`));
       const titles = h('ul', 'ws-titles');
       for (const t of w.titles.slice(0, 4)) titles.append(h('li', null, t));
       if (w.titles.length > 4) titles.append(h('li', 'ws-muted', `+${w.titles.length - 4} more`));

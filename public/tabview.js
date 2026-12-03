@@ -147,22 +147,23 @@ export class TabView {
     const g = el('div', 'send-to');
     const b = el('button', 'send-to-btn', 'Send to ▾');
     b.type = 'button';
-    b.title = 'Bring another agent in on this work: it opens in a new tab in this folder with your text and a summary of this session typed in, not sent.';
+    b.title = 'Bring another agent in on this work. You choose what it should do (review it, give a second opinion, carry on) and what it gets to read.';
     const menu = el('div', 'send-to-menu');
     menu.hidden = true;
     const item = (cls, label, title, run) => {
       const i = el('button', cls, label);
       i.type = 'button'; i.title = title;
-      i.addEventListener('click', () => { menu.hidden = true; run(); t.focus(); });
+      i.addEventListener('click', () => { menu.hidden = true; run(); });
       menu.append(i);
     };
-    const handoff = (agent) => () => this.send({ type: 'handoff', agent, text: t.value });
-    const what = 'A new tab in this folder, with your text and a summary of this session typed in. You press Enter there.';
-    item('', '✳ Claude', what, handoff('claude'));
-    item('if-agy', '◆ Antigravity', what, handoff('agy'));
-    item('if-codex', '⬡ Codex (experimental)', what, handoff('codex'));
-    item('if-grokbot', 'Grok Bot ↗', 'Open Grok Bot with this text typed in (text only, no summary). You send it there. Good for anything that should run on a schedule.',
-      () => { if (t.value.trim()) this.send({ type: 'grokbot', text: t.value }); });
+    // Choosing an agent opens a short form (app.js) where you say what it should do and what goes with it.
+    const handoff = (agent, name) => () => document.dispatchEvent(new CustomEvent('send-to', { detail: { view: this, agent, name, text: t.value } }));
+    const what = 'Opens a short form: say what it should do and what it gets to read. Then a new tab in this folder, with that typed in. You press Enter there.';
+    item('', '✳ Claude…', what, handoff('claude', 'Claude'));
+    item('if-agy', '◆ Antigravity…', what, handoff('agy', 'Antigravity'));
+    item('if-codex', '⬡ Codex (experimental)…', what, handoff('codex', 'Codex'));
+    item('if-grokbot', '⚡ Grok Bot…', 'For work that should repeat, run on a schedule or carry on without this computer. Opens a form: pick the bot and write a short brief. None of this session goes along.',
+      () => document.dispatchEvent(new CustomEvent('grokbot-form', { detail: { view: this, text: t.value } })));
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       menu.hidden = !menu.hidden;

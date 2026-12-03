@@ -3,6 +3,7 @@
 // Names here say "claude" from when it was the only agent: `claudeRunning` means an agent is running.
 import path from 'node:path';
 import { PtySession } from './session.js';
+import { spawn } from 'node:child_process';
 import { WIN, CLEAR_LINE, shellCommand } from './platform.js';
 import { ProcWatch, type AgentKind } from './procwatch.js';
 import { AgyLocator, agyParser, agyIdOf } from './agy.js';
@@ -348,12 +349,21 @@ export class Tab {
     maybeLabel(sid, this.watch.current()?.cwd ?? this.cwd, this.follower.snapshot().entries, (l) => { if (!this.disposed && this.sessionId === sid) this.setLabel(l); });
   }
 
-  dispose(): void {
+  /**
+   * `quitting`: the whole app is going down. On Windows, closing a pseudo-console can wait on the programs
+   * inside it and hold up everything else (the app then never quits), so there the shell and what it runs
+   * are ended by the system's own taskkill, which does not wait, and the console goes with the process.
+   */
+  dispose(quitting = false): void {
     this.disposed = true;
     clearInterval(this.timer);
     this.watch.stop();
     this.follower?.stop();
-    this.shell.kill();
+    if (quitting && WIN) {
+      try { spawn('taskkill', ['/pid', String(this.shell.pid), '/T', '/F'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* it dies with us */ }
+      return;
+    }
+    try { this.shell.kill(); } catch { /* already gone */ }
     this.screen.dispose();
   }
 

@@ -64,6 +64,9 @@ the project and saves itself as tabs come and go. Close it, reopen it tomorrow, 
 resumes. Closed a tab by accident? `⌘Z` brings it back. And when Claude Code asks whether you trust a
 folder you already said yes to in the app, the app answers for you and says so.
 
+The app keeps the last few versions of each workspace. If one ever comes back empty or unreadable, opening it
+offers the version before, with the conversations it held listed.
+
 **Lanes.** When a session decides a piece of work belongs in its own focused session, it can open one
 beside itself. The tab on the left stays one row; its sessions line up across the top. The new session
 starts with its task typed in, waiting for you to press Enter.
@@ -148,10 +151,12 @@ Claude Code is the full citizen here. Two other command-line agents can sit in t
 can pass work between all three.
 
 **Send to another agent.** The text box has a **Send to ▾** menu. Pick Claude, Antigravity or Codex and a
-new tab opens in the same folder running that agent, with what you wrote and a short summary of the current
-session typed in. Nothing is sent until you press Enter there. Use it for a second opinion: one agent
-builds the pitch deck, another reviews it. The summary goes to whoever runs the agent you picked once you
-send it, so read it first.
+short form asks two things: what the other agent should do (review it, give a second opinion, carry on, or
+your own words) and what it gets to read (a summary of this session, only the last reply, or nothing). A
+new tab then opens in the same folder running that agent with that typed in. Nothing is sent until you
+press Enter there. Use it for a second opinion: one agent builds the pitch deck, another reviews it.
+Whatever you chose to send along goes to whoever runs the agent you picked once you send it, so read it
+first.
 
 **Antigravity.** Start Google Antigravity's command-line agent (`agy`) in a tab and it gets the same
 treatment as Claude: the conversation rendered above its terminal, the text box, a tab that names itself,
@@ -172,10 +177,13 @@ it. That is all so far: it was written from Codex's published log format and has
 Codex itself. Question cards, the text box and the terminal's auto-fit do not know Codex's screen yet.
 If you use Codex, this is the best place to [help](#help-make-it-good).
 
-**Grok Bot (Mac).** If the Grok Bot app is installed, the Send to menu also offers **Grok Bot ↗**: it
-opens Grok Bot with what you wrote typed in for its main agent, and you send it there. Sessions are told
-Grok Bot is on this computer and can hand it a task the same way, which suits anything that should run on
-a schedule. It is one way only: what Grok Bot does with the task is read in Grok Bot.
+**Grok Bot (Mac).** If the Grok Bot app is installed, a **⚡ Grok Bot** button lists your bots and shows
+which ones are waiting on you. From there, or from the Send to menu, you can give a bot a new task: pick
+the bot, write a short brief, and Grok Bot opens with it typed in for you to send. No part of your session
+goes along. A session that sees work suited to Grok Bot (something that should repeat or run on a
+schedule) can offer it: a card appears and you decide. The bot list is read from a file Grok Bot keeps on
+your computer, so it is as fresh as Grok Bot's last run, and what a bot does with a task is read in Grok
+Bot.
 
 The app only mentions an agent, to you or to your sessions, when that agent is installed. Lanes, Hand
 off, Split in two, Lunatic mode and the Resume lists are Claude only for now. Labels, digests and the
@@ -224,9 +232,9 @@ On top of that, the app does two things you should know about:
   same place your Claude sessions already go. The record itself stays on your computer. You can switch
   the Registrar off in its panel, and labels off in the settings described in the
   [developer notes](docs/DEVELOPMENT.md).
-- **It shares a session with another agent only when you ask.** **Send to** types your text and a
-  summary of the current session into the agent you picked, and waits. Nothing reaches that agent's
-  maker until you press Enter. **Grok Bot ↗** works the same way with the Grok Bot app.
+- **It shares a session with another agent only when you ask.** **Send to** types your text, and as much
+  of the current session as you chose, into the agent you picked, and waits. Nothing reaches that agent's
+  maker until you press Enter. A task for Grok Bot carries only the brief you wrote.
 
 **Is this made by Anthropic?**
 No. This is an independent project. It is not made or endorsed by Anthropic, Google or OpenAI. "Claude" and
@@ -300,7 +308,7 @@ app's `prefs.json` before it appears at all. `src/remote.ts` explains what it ca
 
 ## Status
 
-Version 0.5, used daily by its author, and young. It reads the screens and session files of Claude Code,
+Version 0.6, used daily by its author, and young. It reads the screens and session files of Claude Code,
 Antigravity and Codex, which Anthropic, Google and OpenAI can change at any time, so an update to any of
 them can break a feature until this catches up.
 

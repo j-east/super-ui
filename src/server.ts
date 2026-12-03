@@ -19,17 +19,17 @@ import { stopProcHelper, type AgentKind } from './procwatch.js';
 import { AGENTS, agentOf } from './agents.js';
 import { agyEntries } from './agy.js';
 import { codexEntries } from './codex.js';
-import { openInGrokBot } from './grokbot.js';
+import { openInGrokBot, grokBots, showGrokBot } from './grokbot.js';
 import { initRemote, remoteStatus, setRemote, type RemoteSession } from './remote.js';
 import { agyConnect, agyDisconnect } from './agyplugin.js';
-import { clearRecordTool, forgetTab, handleNotes, handleRecordTool, recordToolEnv, type LaneRequest } from './recordtool.js';
+import { clearRecordTool, forgetTab, handleNotes, handleRecordTool, recordToolEnv, onGrokBotOffer, type LaneRequest } from './recordtool.js';
 import { projectRoot, recordText, initRegistrar, registrarMsg, poke as pokeRegistrar, runNow as runRegistrar, setOn as setRegistrarOn, forgetDecision, closeFlag, takeNotes, dropNote } from './registrar.js';
 import { scheduling, setScheduling, grokbotAgent, phoneView } from './prefs.js';
 import { findSessions } from './findsession.js';
 import { sessionText } from './steward.js';
 import { findTranscript, parseLine, type Entry } from './transcript.js';
 import { addLater, digestLater, laterFor, takeLater, pruneOpen, renameLater, reviewTabs, wrapUp, wrapDone } from './later.js';
-import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, type WorkspaceTab } from './workspaces.js';
+import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, suspect, restoreVersion, acceptAsIs, type WorkspaceTab } from './workspaces.js';
 
 // Works from src/ (tsx) and build/ (compiled): both sit one level below the repo root.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -218,6 +218,32 @@ function bindWorkspace(win: string, name: string): void {
   sendLater();
   for (const [ws, w] of clients) if (w === win) sendWelcome(ws); // its Resume list is the workspace's own
 }
+// A session saw work that suits Grok Bot: its window gets a button. Nothing opens until you click it.
+onGrokBotOffer((id, title, text) => {
+  const t = tabs.get(id);
+  if (!t) return { text: 'This tab is no longer open.', isError: true };
+  const brief = text.trim();
+  if (!brief) return { text: 'There is no brief to offer.', isError: true };
+  if (brief.length > 1000) return { text: `Grok Bot takes at most 1000 characters and this is ${brief.length}. Shorten it and offer again.`, isError: true };
+  toWindow(t.windowId, { type: 'grokbot-offer', tab: id, title: title.replace(/\s+/g, ' ').trim().slice(0, 80) || 'A task for Grok Bot', text: brief });
+  return { text: 'The user now sees a button offering this to Grok Bot. Nothing has opened and nothing was sent; they may take it, change it or ignore it. Mention the offer in one line and carry on.' };
+});
+// Where your Grok Bot bots stand, for the badge on its button: sent when it changes.
+let botsSeen = '';
+setInterval(() => {
+  if (!clients.size) return;
+  const bots = grokBots();
+  const now = JSON.stringify(bots);
+  if (now === botsSeen) return;
+  botsSeen = now;
+  for (const ws of clients.keys()) send(ws, { type: 'grokbots', bots, main: grokbotAgent() });
+}, 20_000).unref();
+
+/** Saved workspaces for a list: the ones not open in any window first, most recently closed at the top. */
+function workspaceList() {
+  const open = new Set(windowWorkspace.values());
+  return listWorkspaces().map((w) => ({ ...w, open: open.has(w.name) })).sort((a, b) => Number(a.open) - Number(b.open));
+}
 /** A name for a window nobody has named: the folder most of its sessions work in. */
 function nameFor(win: string): string {
   const count = new Map<string, number>();
@@ -237,7 +263,7 @@ function autosave(): void {
     bindWorkspace(win, name);
     pruneAutoWorkspaces(AUTO_KEPT, new Set(windowWorkspace.values()));
     toWindow(win, { type: 'toast', text: `This window is now the workspace "${name}". It saves itself as you work.` });
-    toWindow(win, { type: 'workspaces', list: listWorkspaces() });
+    toWindow(win, { type: 'workspaces', list: workspaceList() });
   }
   for (const [win, name] of windowWorkspace) if (windowTabs(win).length) saveWindow(win, name);
   const all = [...tabs.values()];
@@ -262,6 +288,13 @@ function openWorkspace(win: string, name: string): string | null {
   if (!w) return `Workspace "${name}" not found`;
   const here = windowWorkspace.get(win);
   if (here && here !== w.name) return `Close "${here}" first (click its name in the top bar), then open "${w.name}"`;
+  // Open in another window already: go there. Opening it twice would give two windows saving over one file,
+  // and the one holding fewer tabs would win.
+  for (const [other, n] of windowWorkspace) if (n === w.name && other !== win && windowHasClients(other)) {
+    const at = windowTabs(other).find((t) => !t.role) ?? windowTabs(other)[0];
+    if (at) toWindow(other, { type: 'focus-tab', tab: at.id, raise: true });
+    return `"${w.name}" is open in another window. Bringing it to the front.`;
+  }
   // Only sessions with Claude actually running count as open (an exited one can be resumed again).
   const openIds = new Set([...tabs.values()].filter((t) => t.claudeRunning).map((t) => t.sessionId).filter(Boolean));
   // A window holding only one untouched shell tab gets replaced rather than kept.
@@ -275,6 +308,8 @@ function openWorkspace(win: string, name: string): string | null {
     if (rec.group && !groups.has(rec.group)) groups.set(rec.group, tab.group);
     opened.push(tab);
   }
+  // The Steward alone is not the workspace: if that is all that was left to open, its work is open elsewhere.
+  if (opened.length && opened.every((t) => t.role) && w.tabs.some((r) => !r.role)) { for (const t of opened) closeTab(t.id); opened.length = 0; }
   if (!opened.length) {
     // All of it is open already, maybe in a window that is behind others or on another desktop: go there.
     const ids = w.tabs.map((r) => r.sessionId).filter(Boolean);
@@ -360,12 +395,18 @@ function openLane(from: string, r: LaneRequest): { text: string; isError?: boole
 
 /** Type `prompt` into a tab's Claude input box (unsent) once Claude is up and showing it, not a question such as "trust this folder?". */
 /** What another agent is told when it is brought in on a tab's session: your ask, then where the session stands. */
-function handoffBrief(from: Tab, ask: string): string {
+/** What another agent is handed: your ask, then as much of this session as you chose to send along. */
+function handoffBrief(from: Tab, ask: string, include: 'summary' | 'last' | 'none' = 'summary'): string {
   const input = from.registrarInput();
-  if (!input) return ask;
-  return `${ask || 'Take a second look at the work described below and tell me what you would change. Do not edit anything yet.'}\n\n`
-    + `Background: this was handed over from a ${AGENTS[from.agent].name} session in this folder. The files it mentions are here; read them yourself. Where that session stands:\n\n`
-    + sessionText(input.label, input.entries);
+  if (!input || include === 'none') return ask;
+  const head = ask || 'Take a second look at the work described below and tell me what you would change. Do not edit anything yet.';
+  const who = `a ${AGENTS[from.agent].name} session in this folder. The files it mentions are here; read them yourself.`;
+  if (include === 'last') {
+    const last = input.entries.filter((e) => e.kind === 'assistant').at(-1);
+    if (!last || last.kind !== 'assistant') return ask;
+    return `${head}\n\nBackground: this is the last reply from ${who}\n\n${last.text.slice(0, 12_000)}`;
+  }
+  return `${head}\n\nBackground: this was handed over from ${who} Where that session stands:\n\n${sessionText(input.label, input.entries)}`;
 }
 
 function draftWhenReady(tab: Tab, prompt: string | (() => string | null), alreadyUp = false, send = false, gaveUp?: () => void): void {
@@ -602,7 +643,7 @@ function sendWelcome(ws: WebSocket, fresh = false): void {
   const open = new Set([...tabs.values()].flatMap((t) => tabRecord(t).sessionId ?? []));
   const win = clients.get(ws) ?? '';
   // In a workspace, the sessions offered are that workspace's own.
-  void welcomeInfo(fresh, open, workspaceFolders(win)).then((info) => send(ws, { type: 'welcome', ...info, scope: windowWorkspace.get(win) ?? null, workspaces: listWorkspaces() }));
+  void welcomeInfo(fresh, open, workspaceFolders(win)).then((info) => send(ws, { type: 'welcome', ...info, scope: windowWorkspace.get(win) ?? null, workspaces: workspaceList() }));
 }
 
 // ---------- window ----------
@@ -740,17 +781,26 @@ server.on('upgrade', (req, sock, head) => {
     }
     ws.on('message', (raw) => {
       let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
-      if (m.type === 'list-workspaces') { send(ws, { type: 'workspaces', list: listWorkspaces() }); return; }
+      if (m.type === 'list-workspaces') { send(ws, { type: 'workspaces', list: workspaceList() }); return; }
       if (m.type === 'save-workspace' && typeof m.name === 'string' && m.name.trim()) {
         saveWindow(win, m.name.trim(), String(m.active ?? ''), false);
         bindWorkspace(win, m.name.trim());
         send(ws, { type: 'toast', text: `Saved workspace "${m.name.trim()}"` });
-        send(ws, { type: 'workspaces', list: listWorkspaces() });
+        send(ws, { type: 'workspaces', list: workspaceList() });
         return;
       }
       if (m.type === 'open-workspace' && typeof m.name === 'string') {
+        // A workspace that lost every conversation it had, or cannot be read: ask before opening what is left.
+        const open = [...windowWorkspace.values()].includes(m.name);
+        if (m.restore === 'keep') acceptAsIs(m.name);
+        else if (typeof m.restore === 'string' && m.restore && !open) { if (!restoreVersion(m.name, m.restore)) { send(ws, { type: 'toast', text: 'That earlier version could not be read.' }); return; } }
+        else if (!open) {
+          const bad = suspect(m.name);
+          if (bad) { send(ws, { type: 'workspace-damaged', name: m.name, ...bad }); return; }
+        }
         const err = openWorkspace(win, m.name);
         if (err) send(ws, { type: 'toast', text: err });
+        send(ws, { type: 'workspaces', list: workspaceList() });
         return;
       }
       if (m.type === 'rename-workspace' && typeof m.name === 'string') {
@@ -763,7 +813,7 @@ server.on('upgrade', (req, sock, head) => {
         if (!renameWorkspace(from, to)) return;
         renameLater(from, to);
         for (const [w, n] of windowWorkspace) if (n === from) bindWorkspace(w, to);
-        send(ws, { type: 'workspaces', list: listWorkspaces() });
+        send(ws, { type: 'workspaces', list: workspaceList() });
         return;
       }
       if (m.type === 'close-workspace') {
@@ -778,18 +828,20 @@ server.on('upgrade', (req, sock, head) => {
         for (const t of old) closeTab(t.id);
         toWindow(win, { type: 'focus-tab', tab: fresh.id });
         send(ws, { type: 'toast', text: `Closed "${name}". Reopen it from Workspaces and every conversation resumes.` });
-        send(ws, { type: 'workspaces', list: listWorkspaces() });
+        send(ws, { type: 'workspaces', list: workspaceList() });
         return;
       }
       if (m.type === 'delete-workspace' && typeof m.name === 'string') {
         deleteWorkspace(m.name);
         for (const [w, n] of windowWorkspace) if (n === m.name) { windowWorkspace.delete(w); toWindow(w, { type: 'workspace-name', name: null }); }
-        send(ws, { type: 'workspaces', list: listWorkspaces() });
+        send(ws, { type: 'workspaces', list: workspaceList() });
         return;
       }
       if (m.type === 'welcome') { sendWelcome(ws, !!m.fresh); return; }
       if (m.type === 'steward') { openSteward(win); return; }
       if ((m.type === 'remote-get' || m.type === 'remote-set') && !phoneView()) return;
+      if (m.type === 'grokbot-list') { send(ws, { type: 'grokbots', bots: grokBots(), main: grokbotAgent() }); return; }
+      if (m.type === 'grokbot-show' && typeof m.bot === 'string') { showGrokBot(m.bot); return; }
       if (m.type === 'remote-get') { send(ws, { type: 'remote', ...remoteStatus() }); return; }
       if (m.type === 'remote-set') { setRemote(!!m.on); send(ws, { type: 'remote', ...remoteStatus() }); return; }
       if (m.type === 'find-session' && typeof m.q === 'string' && m.q.trim()) { // described in words; a headless Sonnet run looks for it
@@ -876,14 +928,19 @@ server.on('upgrade', (req, sock, head) => {
       if (m.type === 'input' && typeof m.data === 'string') tab.input(m.data);
       else if (m.type === 'compose' && typeof m.text === 'string') tab.compose(m.text.slice(0, 200_000));
       else if (m.type === 'grokbot' && typeof m.text === 'string') {
-        const out = openInGrokBot(m.text, grokbotAgent());
+        const out = openInGrokBot(m.text, typeof m.bot === 'string' && m.bot ? m.bot : grokbotAgent());
         send(ws, { type: 'toast', text: out.isError ? out.text : 'Grok Bot is open with your text typed in. Send it there.' });
-        if (!out.isError) send(ws, { type: 'composer-sent', tab: tab.id });
+        if (!out.isError) send(ws, { type: 'grokbot-sent', tab: tab.id });
+      }
+      else if (m.type === 'grokbot-draft') {
+        // Ask this tab's own agent to write the brief: typed into its box, for you to send.
+        if (!tab.claudeRunning) { send(ws, { type: 'toast', text: 'There is no agent running in this tab to write it.' }); return; }
+        tab.draft('Offer a task to Grok Bot (the offer_grokbot tool): write a brief that stands on its own for ' + (typeof m.about === 'string' && m.about.trim() ? m.about.trim().slice(0, 300) : '<say what here>') + '. Leave this conversation out of it.');
       }
       else if (m.type === 'handoff' && typeof m.text === 'string') {
         // Bring another agent in on this session's work: a new tab in the same folder, with your ask and
         // a summary of this session typed in, not sent.
-        const brief = handoffBrief(tab, m.text.trim().slice(0, 4000));
+        const brief = handoffBrief(tab, m.text.trim().slice(0, 4000), m.include === 'last' || m.include === 'none' ? m.include : 'summary');
         if (!brief) { send(ws, { type: 'toast', text: 'Type what you want the other agent to do first.' }); return; }
         if (windowTabs(win).length >= 30) { send(ws, { type: 'toast', text: 'This window already has 30 tabs. Close some first.' }); return; }
         const next = openTab(win, tab.registrarInput()?.cwd ?? tab.cwd);
@@ -949,12 +1006,14 @@ function listen(p: number): Promise<number> {
 function shutdown(): void {
   if (autosaveTimer) clearTimeout(autosaveTimer);
   const all = [...tabs.values()];
-  if (worthSaving(all)) saveWorkspace({ name: 'Last session', active: 0, tabs: all.map(tabRecord) });
-  for (const tab of tabs.values()) tab.dispose();
-  stopProcHelper();
-  clearRecordTool();
-  clearInstance();
-  process.exit(0);
+  try { if (worthSaving(all)) saveWorkspace({ name: 'Last session', active: 0, tabs: all.map(tabRecord) }); } catch { /* still quit */ }
+  // Whatever goes wrong on the way out, the process still ends: a server that outlives its window keeps its port.
+  try {
+    for (const tab of tabs.values()) { try { tab.dispose(true); } catch { /* next */ } }
+    stopProcHelper();
+    clearRecordTool();
+    clearInstance();
+  } finally { process.exit(0); }
 }
 // Keep running on unexpected errors, but don't flood the log with one that repeats every tick.
 const lastLogged = new Map<string, number>();
