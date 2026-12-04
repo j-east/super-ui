@@ -46,8 +46,19 @@ function startServer() {
     windowsHide: true,
   });
   let buf = '';
+  let lineBuf = '';
   const onData = (d) => {
     log?.write(d);
+    // Lines the server addresses to us: "[host] new-window <id>" means a folder or workspace is waiting for a window with that id (the `sui` command).
+    lineBuf += d;
+    for (let nl; (nl = lineBuf.indexOf('\n')) >= 0;) {
+      const line = lineBuf.slice(0, nl);
+      const m = /^\[host\] new-window (\S+)$/.exec(line);
+      lineBuf = lineBuf.slice(nl + 1);
+      if (m) openWindow({ id: m[1] });
+      // "[host] restart": the app's files were rebuilt and the user chose to apply it. The server reopens the windows on the way back up.
+      else if (/^\[host\] restart\r?$/.test(line)) { restartWanted = true; app.quit(); }
+    }
     if (baseUrl) return;
     buf += d;
     const m = buf.match(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/);
@@ -96,8 +107,8 @@ function busyQuestion(busy, action) {
     type: 'warning',
     message: n === 1 ? 'Claude is still working in 1 tab' : `Claude is still working in ${n} tabs`,
     detail: busy.slice(0, 8).map((t) => `• ${t}`).join('\n') + (n > 8 ? `\n…and ${n - 8} more` : '') +
-      `\n\nIf you ${action === 'Quit' ? 'quit' : 'close it'} now, those tasks stop where they are.`,
-    buttons: [action === 'Quit' ? 'Quit Anyway' : 'Close Anyway', 'Cancel'],
+      `\n\nIf you ${action === 'Quit' ? 'quit' : action === 'Restart' ? 'restart' : 'close it'} now, those tasks stop where they are.`,
+    buttons: [action === 'Quit' ? 'Quit Anyway' : action === 'Restart' ? 'Restart Anyway' : 'Close Anyway', 'Cancel'],
     defaultId: 1, cancelId: 1, noLink: true,
   };
 }
@@ -109,9 +120,8 @@ const keyPane = () => paneOf(BrowserWindow.getFocusedWindow()) ?? [...panes.valu
 const js = (p, code) => (p && !p.win.isDestroyed() ? p.win.webContents.executeJavaScript(code, true).catch(() => undefined) : Promise.resolve(undefined));
 const q = (s) => JSON.stringify(String(s));
 
-/** `detached`: opened to receive a tab dragged out of another window (no starter shell tab). */
-function openWindow({ detached = false, bounds = null } = {}) {
-  const id = crypto.randomUUID();
+/** `detached`: opened to receive a tab dragged out of another window (no starter shell tab). `id`: the window id the server expects, else a fresh one. */
+function openWindow({ detached = false, bounds = null, id = crypto.randomUUID() } = {}) {
   const last = [...panes.values()].at(-1)?.win.getBounds();
   const win = new BrowserWindow({
     width: 1180, height: 820, minWidth: 520, minHeight: 360,
@@ -250,6 +260,7 @@ function buildMenu() {
 
 // ---------- app ----------
 let quitting = false;
+let restartWanted = false; // quit, then start again (restart to apply an update)
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => openWindow());
@@ -272,11 +283,12 @@ else {
       // (Closing the last window on Windows already asked about that window's tabs.)
       const busy = panes.size ? await busyTabs(null) : [];
       if (busy.length) {
-        const r = await dialog.showMessageBox(busyQuestion(busy, 'Quit'));
-        if (r.response !== 0) return;
+        const r = await dialog.showMessageBox(busyQuestion(busy, restartWanted ? 'Restart' : 'Quit'));
+        if (r.response !== 0) { restartWanted = false; return; }
       }
       quitting = true;
       await stopServer();
+      if (restartWanted) app.relaunch();
       app.quit();
     })();
   });

@@ -16,6 +16,10 @@
   &nbsp;·&nbsp; Free and open source
 </p>
 
+<p align="center">
+  <img src="docs/demo.gif" width="960" alt="Five Claude Code sessions moved from Terminal into Super UI, then Send to Antigravity, a split view, the Steward with the Registrar flags, and Clean up">
+</p>
+
 ---
 
 ## One Claude is a tool. Five Claudes is chaos.
@@ -66,6 +70,16 @@ folder you already said yes to in the app, the app answers for you and says so.
 
 The app keeps the last few versions of each workspace. If one ever comes back empty or unreadable, opening it
 offers the version before, with the conversations it held listed.
+
+Open the app after quitting and it offers to reopen the windows you had, each conversation resumed. (Started
+with `super-ui` from a terminal, it opens what you asked for and doesn't ask.) And if you change Super UI
+itself while it runs, by hand or with the Steward, a card offers **Restart to apply**: the app restarts and
+every window comes back where it was. A change to the page alone only reloads the windows.
+
+If Claude Code is already running in a terminal window in a folder a Super UI window works in, a card says so
+and offers to move it here: the session is ended in its terminal and its conversation resumed in a tab, after
+which the terminal window is safe to close. Nothing is moved unless you click, and sessions in other folders
+are left out of it.
 
 **Lanes.** When a session decides a piece of work belongs in its own focused session, it can open one
 beside itself. The tab on the left stays one row; its sessions line up across the top. The new session
@@ -207,6 +221,21 @@ installed yet, the app's start screen offers to install it for you.
 2. Windows will warn that it doesn't recognize the app, for the same reason. Click **More info**, then **Run anyway**.
 
 The Windows version is new and experimental. If something breaks, [tell us](https://github.com/j-east/super-ui/issues).
+
+**From the terminal.** The app ships a small `super-ui` command (`sui` for short). On first launch the app
+offers to put it on your PATH; later, it's **Install Terminal Command…** in the Super UI menu. It makes two
+links in `/usr/local/bin`, so macOS may ask for your password. By hand:
+
+```
+ln -s "/Applications/Super UI.app/Contents/Resources/bin/super-ui" /usr/local/bin/super-ui
+ln -s "/Applications/Super UI.app/Contents/Resources/bin/sui" /usr/local/bin/sui
+```
+
+Then `cd` into a project and type `super-ui` (or `sui`). If that folder belongs to a saved workspace, the workspace opens
+in a window of its own with every conversation resumed; if the workspace is open already, its window comes
+to the front; otherwise you get a new window with a tab in that folder. `super-ui --new` skips the workspace,
+`super-ui --tab` opens a tab in the front window instead, and `super-ui ~/some/folder` names the folder. It starts
+the app if it isn't running. Mac only so far.
 
 Open the app and you land on a start screen: launch Claude, pick a folder, or jump back into something recent.
 In a workspace, the start screen lists that workspace's past sessions, and a search box finds one from a

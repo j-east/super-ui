@@ -212,6 +212,47 @@ Not done: lanes for Antigravity. Past Antigravity sessions are not in Resume or
 Find a session. Names in the code still say "claude" where they mean "an agent" (`claudeRunning`,
 `mode: 'claude'`).
 
+## The `super-ui` / `sui` command
+
+`bin/sui` (copied into the app as `Contents/Resources/bin/sui`, with `super-ui` as a link to it) opens the app on a folder. With the app
+running it POSTs `/api/open` with `{cwd, mode: 'window', workspace}`; `launchAt` in `server.ts` finds the
+folder's workspace (`workspaceFor`: a saved workspace with a tab in that folder, else one below it, else (only when the folder has no conversations of its own) one above it,
+newest first, never ~) and either raises the window it is open in, or asks the host for a new window. In app
+mode the server cannot open windows, so it prints `[host] new-window <id>` on stdout; `native/main.swift`
+and `electron/main.cjs` watch for that line and open a window with that id, whose first connect finds its
+workspace (or folder) waiting in `pendingWorkspace` / `pendingCwd`. With the app not running, `sui` writes
+`launch.json` in the data folder and starts the app; `takeLaunch` (`instance.ts`) reads it once at startup,
+ignoring anything older than a minute, and the first window to connect opens what it asked for instead of
+the usual starter tab. `mode: 'tab'` (the default, used by a second `claude-pane` launch) is unchanged. The app offers to link the
+command into `/usr/local/bin` on first launch (`offerCommand` in `main.swift`, remembered in UserDefaults) and
+from the Super UI menu (`installCommand`): a plain symlink first, then `osascript … with administrator privileges`.
+
+## Restart to apply, and reopening windows
+
+`updates.ts` (app mode only) looks every 4 s at `build/`, `public/` and the hosting app's program file, and
+compares them by content with what was there at startup. A difference in `build/` or the host is `'app'`, in
+`public/` alone `'page'`; the windows get `update-ready` and show a card. `apply-update` for a page change
+sends every window `reload`. For an app change the server writes `windows.json` (`openwindows.ts`: each
+window's id, workspace and tab records) with `restart: true` and prints `[host] restart`. The host asks
+first if a session is mid-task, then quits and starts again (`restart()` in `main.swift`, which also keeps
+each window's frame by id in UserDefaults; `app.relaunch()` in `electron/main.cjs`).
+
+`windows.json` is otherwise kept current by `autosave`. At startup `takeOpenWindows` reads it once. With a
+fresh restart mark (two minutes) the first window to connect takes its own record (or the first) and the
+rest are asked for with `[host] new-window <old id>`, restored from `pendingRestore` when they connect. With
+no mark, the first window gets `reopen-offer` and a dialog; nothing is written to `windows.json` until it is
+answered. Started by `sui` (`launch.json`), neither happens.
+
+## Sessions running outside the app
+
+`outside.ts` reads Claude Code's own `~/.claude/sessions/<pid>.json` (pid, session id, folder, idle or busy)
+for interactive sessions that are alive and not in one of our tabs. `outsideFor` in `server.ts` keeps the
+ones in or under a folder a window has a tab in (never the home folder), plus any whose conversation is
+also open in a tab there (`also`). Windows get `outside-sessions` on connect and when it changes (15 s look).
+`adopt-sessions` ends each named pid with SIGTERM after checking it is still that session and still a claude
+process, then resumes the conversation with `restoreTab`. A live process cannot be moved between terminals,
+which is why it is end-and-resume.
+
 ## Environment switches
 
 | | |

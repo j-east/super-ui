@@ -67,6 +67,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 
+# The `super-ui` / `sui` terminal command ships inside the app; the README says how to put it on PATH.
+mkdir -p "$APP/Contents/Resources/bin"
+cp "$ROOT/bin/sui" "$APP/Contents/Resources/bin/sui"
+chmod +x "$APP/Contents/Resources/bin/sui"
+ln -sf sui "$APP/Contents/Resources/bin/super-ui"
+
 if [ "$MODE" = dev ]; then
   # Ad-hoc signature: required for notifications, fine for a local app.
   codesign --force --sign - "$APP" >/dev/null

@@ -187,7 +187,7 @@ export class TabView {
 
   /** The server's reading of the agent's input box changed. */
   setSnap(m) {
-    this.snap = { rows: m.rows ?? 0, blank: m.blank ?? 0, foot: m.foot ?? 0, empty: !!m.empty };
+    this.snap = { rows: m.rows ?? 0, blank: m.blank ?? 0, foot: m.foot ?? 0, empty: !!m.empty, hint: m.hint || '' };
     this.snapRows = this.snap.rows;
     clearTimeout(this.hideTimer);
     if (this.snap.empty) { this.updateComposer(); return; }
@@ -206,7 +206,8 @@ export class TabView {
       const slack = Math.max(0, this.host.clientHeight - this.term.rows * cell); // unused pixels under the last row
       this.composerEl.style.bottom = Math.round(4 + slack + this.snap.foot * cell) + 'px';
       this.composerEl.style.minHeight = Math.round((this.snap.rows - this.snap.foot) * cell) + 'px';
-      this.input.placeholder = `Message ${this.agentName}. Enter sends, Shift+Enter adds a line.`;
+      // What the agent suggests in its own box (hidden under this one) shows here instead.
+      this.input.placeholder = this.snap.hint ? `${this.snap.hint}   (Tab to use it)` : `Message ${this.agentName}. Enter sends, Shift+Enter adds a line.`;
     }
     if (on !== this.composing) {
       const had = document.activeElement;
@@ -264,6 +265,9 @@ export class TabView {
       return;
     }
     if (e.key === 'Escape') return key('\x1b');             // interrupt, as in the terminal
+    if (e.key === 'Tab' && !e.shiftKey && empty && this.snap.hint) { // take the agent's suggestion into this box, to send or edit
+      e.preventDefault(); t.value = this.snap.hint; this.sizeComposer(); return;
+    }
     if (e.key === 'Tab') return key(e.shiftKey ? '\x1b[Z' : empty ? '\t' : ''); // Shift+Tab: the agent's mode switch
     if (e.ctrlKey && !e.altKey && /^[a-z]$/i.test(e.key)) {
       if (e.key.toLowerCase() === 'c' && !empty) { t.value = ''; this.sizeComposer(); e.preventDefault(); return; }

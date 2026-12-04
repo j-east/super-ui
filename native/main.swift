@@ -78,14 +78,26 @@ final class Server {
     }
   }
 
+  /// Lines the server addresses to us, without the "[host] " prefix ("new-window <id>").
+  var onHost: ((String) -> Void)?
+  private var lineBuffer = ""
+
   private func scan(_ text: String) {
-    guard baseURL == nil else { return }
-    buffer += text
-    guard let r = buffer.range(of: #"http://127\.0\.0\.1:\d+/\?t=[0-9a-f]+"#, options: .regularExpression),
-          let url = URL(string: String(buffer[r])) else { return }
-    baseURL = url
-    waiting.forEach { $0(url) }
-    waiting = []
+    if baseURL == nil {
+      buffer += text
+      if let r = buffer.range(of: #"http://127\.0\.0\.1:\d+/\?t=[0-9a-f]+"#, options: .regularExpression),
+         let url = URL(string: String(buffer[r])) {
+        baseURL = url
+        waiting.forEach { $0(url) }
+        waiting = []
+      }
+    }
+    lineBuffer += text
+    while let nl = lineBuffer.firstIndex(of: "\n") {
+      let line = String(lineBuffer[..<nl])
+      lineBuffer = String(lineBuffer[lineBuffer.index(after: nl)...])
+      if line.hasPrefix("[host] ") { onHost?(String(line.dropFirst(7))) }
+    }
   }
 
   var url: URL? { baseURL }
@@ -291,8 +303,9 @@ func busyAlert(_ busy: [String], action: String) -> NSAlert {
   a.messageText = busy.count == 1 ? "Claude is still working in 1 tab" : "Claude is still working in \(busy.count) tabs"
   a.informativeText = busy.prefix(8).map { "• \($0)" }.joined(separator: "\n")
     + (busy.count > 8 ? "\n…and \(busy.count - 8) more" : "")
-    + "\n\nIf you \(action == "Quit" ? "quit" : "close it") now, those tasks stop where they are."
-  a.addButton(withTitle: action == "Quit" ? "Quit Anyway" : "Close Anyway")
+    + "\n\nIf you \(action == "Quit" ? "quit" : action == "Restart" ? "restart" : "close it") now, those tasks stop where they are."
+    + (action == "Restart" ? " Their conversations reopen, but they do not carry on by themselves." : "")
+  a.addButton(withTitle: action == "Quit" ? "Quit Anyway" : action == "Restart" ? "Restart Anyway" : "Close Anyway")
   a.addButton(withTitle: "Cancel")
   a.buttons[1].keyEquivalent = "\u{1b}"
   return a
@@ -314,6 +327,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
       return e
     }
     buildMenu()
+    server.onHost = { [weak self] cmd in
+      // "new-window <id>": the server has a folder or workspace waiting for a window with that id (the `sui` command).
+      let parts = cmd.split(separator: " ", maxSplits: 1).map(String.init)
+      if parts.count == 2, parts[0] == "new-window" { self?.openWindow(id: parts[1]) }
+      if cmd == "restart" { self?.restart() }
+    }
     server.start()
     let center = UNUserNotificationCenter.current()
     center.delegate = self
@@ -323,7 +342,102 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
       // Wake from sleep: repaint every window's terminal once things settle.
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self?.panes.forEach { $0.js("window.cp?.redraw()") } }
     }
-    newWindow(nil)
+    // Back from "restart to apply an update": the first window is the one that was in front, where it was.
+    let first = restartFrames.isEmpty ? nil : UserDefaults.standard.string(forKey: "restartFirst")
+    UserDefaults.standard.removeObject(forKey: "restartFirst")
+    openWindow(id: first)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.offerCommand() }
+  }
+
+  // MARK: - Restart to apply an update
+
+  /// Where each window was when the app restarted itself, by window id. Good for two minutes, used once.
+  private lazy var restartFrames: [String: String] = {
+    let d = UserDefaults.standard
+    defer { d.removeObject(forKey: "restartFrames"); d.removeObject(forKey: "restartAt") }
+    guard Date().timeIntervalSince1970 - d.double(forKey: "restartAt") < 120 else { return [:] }
+    return d.dictionary(forKey: "restartFrames") as? [String: String] ?? [:]
+  }()
+
+  /// The server asked for a restart (its files, or this app, were rebuilt). It has written down the open
+  /// windows and reopens them by id on the way back up; their frames are kept here. Asks first if a
+  /// session is mid-task.
+  private func restart() {
+    busyTabs(window: nil) { [weak self] busy in
+      guard let self else { return }
+      if !busy.isEmpty {
+        NSApp.activate(ignoringOtherApps: true)
+        if busyAlert(busy, action: "Restart").runModal() != .alertFirstButtonReturn { return }
+      }
+      var frames: [String: String] = [:]
+      for p in self.panes { frames[p.id] = NSStringFromRect(p.window.frame) }
+      let d = UserDefaults.standard
+      d.set(frames, forKey: "restartFrames")
+      d.set(self.keyPane?.id, forKey: "restartFirst")
+      d.set(Date().timeIntervalSince1970, forKey: "restartAt")
+      // Started again by a helper that waits for this process to be gone.
+      let again = Process()
+      again.executableURL = URL(fileURLWithPath: "/bin/sh")
+      again.arguments = ["-c", "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done; open \"$0\"", Bundle.main.bundlePath]
+      try? again.run()
+      self.quitConfirmed = true
+      NSApp.terminate(nil)
+    }
+  }
+
+  // MARK: - Terminal command (`super-ui` / `sui`)
+
+  private static let commandDir = "/usr/local/bin"
+  private var commandSources: [(name: String, src: String)] {
+    let bin = Bundle.main.resourceURL!.appendingPathComponent("bin")
+    return ["super-ui", "sui"].map { ($0, bin.appendingPathComponent($0).path) }
+  }
+  /// True when /usr/local/bin/super-ui and sui both point into this app.
+  private var commandInstalled: Bool {
+    commandSources.allSatisfy { (try? FileManager.default.destinationOfSymbolicLink(atPath: "\(Self.commandDir)/\($0.name)")) == $0.src }
+  }
+
+  @objc func installCommand(_ s: Any?) { installCommand(report: true) }
+
+  /// Puts `super-ui` and `sui` on PATH as links into this app. /usr/local/bin is usually root's, so the
+  /// plain attempt is followed by one with administrator privileges (macOS asks for the password).
+  private func installCommand(report: Bool) {
+    let fm = FileManager.default
+    var failed: String?
+    do {
+      try fm.createDirectory(atPath: Self.commandDir, withIntermediateDirectories: true)
+      for c in commandSources {
+        let p = "\(Self.commandDir)/\(c.name)"
+        if fm.fileExists(atPath: p) || (try? fm.destinationOfSymbolicLink(atPath: p)) != nil { try fm.removeItem(atPath: p) }
+        try fm.createSymbolicLink(atPath: p, withDestinationPath: c.src)
+      }
+    } catch {
+      let cmd = "mkdir -p \(Self.commandDir) && " + commandSources.map { "ln -sfn \(shellEscape($0.src)) \(shellEscape("\(Self.commandDir)/\($0.name)"))" }.joined(separator: " && ")
+      let quoted = cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+      let osa = Process()
+      osa.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+      osa.arguments = ["-e", "do shell script \"\(quoted)\" with administrator privileges"]
+      do { try osa.run(); osa.waitUntilExit() } catch { failed = error.localizedDescription }
+      if failed == nil, osa.terminationStatus != 0 { failed = "Nothing was installed (cancelled, or no permission to write \(Self.commandDir))." }
+    }
+    guard report else { return }
+    let a = NSAlert()
+    a.messageText = failed == nil ? "The super-ui command is ready" : "Couldn't install the command"
+    a.informativeText = failed ?? "In any terminal, cd into a project and type super-ui (or sui) to open it here with its workspace.\n\nLinks: \(Self.commandDir)/super-ui and \(Self.commandDir)/sui"
+    a.runModal()
+  }
+
+  /// First launch: offer the terminal command once. Declined, it waits in the Super UI menu.
+  private func offerCommand() {
+    let key = "offeredTerminalCommand"
+    if commandInstalled || UserDefaults.standard.bool(forKey: key) { return }
+    UserDefaults.standard.set(true, forKey: key)
+    let a = NSAlert()
+    a.messageText = "Install the super-ui terminal command?"
+    a.informativeText = "Type super-ui (or sui) in any project folder to open it here, with its workspace. It puts two links in \(Self.commandDir), which may ask for your password. You can also do this later from the Super UI menu."
+    a.addButton(withTitle: "Install")
+    a.addButton(withTitle: "Not Now")
+    if a.runModal() == .alertFirstButtonReturn { installCommand(report: true) }
   }
 
   func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -362,11 +476,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
   var keyPane: PaneWindow? { panes.first { $0.window.isKeyWindow } ?? panes.last }
 
-  @objc func newWindow(_ sender: Any?) {
+  @objc func newWindow(_ sender: Any?) { openWindow(id: nil) }
+
+  /// `id`: the window id the server expects (its first tab or workspace is waiting under it), else a fresh one.
+  func openWindow(id: String?) {
     server.whenReady { [weak self] url in
       guard let self else { return }
-      let p = PaneWindow(url: url, app: self)
-      if let last = self.panes.last?.window {
+      let p = PaneWindow(url: url, app: self, id: id ?? UUID().uuidString)
+      if let id, let f = self.restartFrames.removeValue(forKey: id) {
+        p.window.setFrame(NSRectFromString(f), display: false) // back where it was before the restart
+      } else if let last = self.panes.last?.window {
         p.window.setFrameTopLeftPoint(NSPoint(x: last.frame.minX + 28, y: last.frame.maxY - 28))
       } else {
         p.window.center()
@@ -491,6 +610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     let name = "Super UI"
     _ = add(name, [
       item("About \(name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+      item("Install Terminal Command…", #selector(installCommand(_:)), ""),
       .separator(),
       item("Hide \(name)", #selector(NSApplication.hide(_:)), "h"),
       item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

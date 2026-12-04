@@ -11,7 +11,10 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { Tab } from './tab.js';
-import { handoff, writeInstance, clearInstance } from './instance.js';
+import { handoff, writeInstance, clearInstance, takeLaunch } from './instance.js';
+import { saveOpenWindows, takeOpenWindows, type WindowRec } from './openwindows.js';
+import { watchUpdates } from './updates.js';
+import { outsideSessions, endOutside } from './outside.js';
 import { welcomeInfo } from './setup.js';
 import { cachedLabel } from './labeler.js';
 import { WIN, DATA_DIR, INSTALL_CLAUDE, shq, cdCommand } from './platform.js';
@@ -27,9 +30,9 @@ import { projectRoot, recordText, initRegistrar, registrarMsg, poke as pokeRegis
 import { scheduling, setScheduling, grokbotAgent, phoneView } from './prefs.js';
 import { findSessions } from './findsession.js';
 import { sessionText } from './steward.js';
-import { findTranscript, parseLine, type Entry } from './transcript.js';
+import { findTranscript, parseLine, projectDirFor, type Entry } from './transcript.js';
 import { addLater, digestLater, laterFor, takeLater, pruneOpen, renameLater, reviewTabs, wrapUp, wrapDone } from './later.js';
-import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, suspect, restoreVersion, acceptAsIs, type WorkspaceTab } from './workspaces.js';
+import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, suspect, restoreVersion, acceptAsIs, SAFETY_NAME, type WorkspaceTab } from './workspaces.js';
 
 // Works from src/ (tsx) and build/ (compiled): both sit one level below the repo root.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -228,6 +231,34 @@ onGrokBotOffer((id, title, text) => {
   toWindow(t.windowId, { type: 'grokbot-offer', tab: id, title: title.replace(/\s+/g, ' ').trim().slice(0, 80) || 'A task for Grok Bot', text: brief });
   return { text: 'The user now sees a button offering this to Grok Bot. Nothing has opened and nothing was sent; they may take it, change it or ignore it. Mention the offer in one line and carry on.' };
 });
+// ---------- Claude Code sessions running outside the app, in a folder a window works in ----------
+// Only those: a window does not concern itself with every session on the machine. `also`: the same
+// conversation is open in a tab here too, so two programs are writing to it.
+const ourPids = () => new Set([...tabs.values()].flatMap((t) => t.agentPid ?? []));
+function outsideFor(win: string, all = outsideSessions(ourPids())) {
+  const norm = (p: string) => path.resolve(p).replace(/[\\/]+$/, '');
+  const home = norm(os.homedir());
+  const mine = windowTabs(win);
+  const folders = [...new Set(mine.map((t) => norm(t.cwd)))].filter((f) => f !== home);
+  const here = new Set(mine.map((t) => t.sessionId).filter(Boolean));
+  return all.filter((o) => here.has(o.sessionId) || folders.some((f) => norm(o.cwd) === f || norm(o.cwd).startsWith(f + path.sep)))
+    .map((o) => ({ ...o, title: o.name || cachedLabel(o.sessionId)?.label || path.basename(o.cwd), also: here.has(o.sessionId) }));
+}
+const outsideSeen = new Map<string, string>();
+function sendOutside(only?: string): void {
+  const wins = only ? [only] : [...new Set(clients.values())];
+  if (!wins.length) return;
+  const all = outsideSessions(ourPids());
+  for (const win of wins) {
+    const items = outsideFor(win, all);
+    const now = JSON.stringify(items);
+    if (!only && now === (outsideSeen.get(win) ?? '[]')) continue;
+    outsideSeen.set(win, now);
+    toWindow(win, { type: 'outside-sessions', items });
+  }
+}
+setInterval(() => sendOutside(), 15_000).unref();
+
 // Where your Grok Bot bots stand, for the badge on its button: sent when it changes.
 let botsSeen = '';
 setInterval(() => {
@@ -268,6 +299,7 @@ function autosave(): void {
   for (const [win, name] of windowWorkspace) if (windowTabs(win).length) saveWindow(win, name);
   const all = [...tabs.values()];
   if (worthSaving(all)) saveWorkspace({ name: 'Last session', active: 0, tabs: all.map(tabRecord) });
+  recordWindows();
   // The start screen's "Resume a session" list leaves out open sessions, so it follows them.
   const ids = all.flatMap((t) => tabRecord(t).sessionId ?? []).sort();
   const open = ids.join();
@@ -656,6 +688,117 @@ function openWindow(win: string): void {
   else execFile('open', [pageUrl(win)]);
 }
 const pendingCwd = new Map<string, string>(); // window id -> folder for its first tab
+const pendingWorkspace = new Map<string, string>(); // window id -> workspace to open as its first thing
+/** What `sui` asked for when it started the app: taken up by the first window that connects. */
+const launch = APP_MODE ? takeLaunch() : null;
+/** A line on stdout for the hosting app (native/main.swift, electron/main.cjs): in app mode only it can open windows. */
+const host = (line: string) => console.log(`[host] ${line}`);
+
+// ---------- the windows that were open last time ----------
+// After "restart to apply an update" they come back by themselves. After an ordinary quit the first window
+// offers them. Started by `sui`, the app opens what was asked for and offers nothing.
+const lastOpen = APP_MODE ? takeOpenWindows() : null;
+const resume = launch ? null : lastOpen;
+let offer: WindowRec[] | null = resume && !resume.restart ? resume.windows.filter((w) => w.worth) : null;
+if (!offer?.length) offer = null;
+let offerWin: string | null = null; // the window showing the offer
+const pendingRestore = new Map<string, WindowRec>(); // window id -> what to put back in it when it connects
+let frozenUntil = 0; // restarting: what was written for the restart stays as it is
+const offerMsg = () => ({ type: 'reopen-offer', windows: (offer ?? []).map((w) => {
+  const real = w.tabs.filter((t) => !t.role);
+  return { name: w.workspace, tabs: real.length, titles: real.map((t) => t.label?.label || t.title).slice(0, 6) };
+}) });
+
+/** Write down the windows open now. `restart`: for the restart that is about to happen. */
+function recordWindows(restart = false): void {
+  if (!APP_MODE || (!restart && (offer || Date.now() < frozenUntil))) return; // an unanswered offer keeps what it would reopen
+  const recs: WindowRec[] = [...new Set(clients.values())].map((win) => {
+    const list = windowTabs(win).map(tabRecord);
+    return { win, workspace: windowWorkspace.get(win) ?? null, tabs: list, worth: list.some((t) => t.sessionId) };
+  }).filter((r) => r.tabs.length);
+  saveOpenWindows(recs, restart);
+}
+
+/** Put a window back as it was: its tabs, each conversation resumed, and its workspace. */
+function restoreWindow(win: string, rec: WindowRec): void {
+  const existing = windowTabs(win);
+  const replace = existing.length === 1 && !existing[0]!.claudeRunning && !existing[0]!.sessionId ? existing[0] : null;
+  const openIds = new Set([...[...tabs.values()].filter((t) => t.claudeRunning).map((t) => t.sessionId), ...resumeIds.values()].filter(Boolean));
+  const groups = new Map<string, string>();
+  const opened: Tab[] = [];
+  for (const r of rec.tabs) {
+    if (r.sessionId && openIds.has(r.sessionId)) continue;
+    const tab = restoreTab(win, r, r.group ? groups.get(r.group) : undefined);
+    if (r.group && !groups.has(r.group)) groups.set(r.group, tab.group);
+    opened.push(tab);
+  }
+  if (!opened.length) { if (!existing.length) openTab(win, os.homedir()); return; }
+  if (replace) closeTab(replace.id);
+  if (rec.workspace && !windowWorkspace.has(win) && ![...windowWorkspace.values()].includes(rec.workspace) && loadWorkspace(rec.workspace)) bindWorkspace(win, rec.workspace);
+  toWindow(win, { type: 'focus-tab', tab: opened[0]!.id });
+}
+
+/** Reopen every window in `recs`: one of them in `win`, the rest in windows of their own. */
+function reopenWindows(win: string, recs: WindowRec[]): void {
+  const mine = recs.find((r) => r.win === win) ?? recs[0];
+  if (!mine) return;
+  for (const r of recs) if (r !== mine) { pendingRestore.set(r.win, r); if (APP_MODE) host(`new-window ${r.win}`); else openWindow(r.win); }
+  restoreWindow(win, mine);
+}
+
+// ---------- updates: Super UI's own files changed while it runs ----------
+let hostExe: string | null = null; // the hosting app's program file: a rebuilt app is an update too
+if (APP_MODE && !WIN) execFile('ps', ['-o', 'comm=', '-p', String(process.ppid)], (err, out) => {
+  const p = String(out ?? '').trim();
+  if (!err && path.isAbsolute(p) && fs.existsSync(p)) hostExe = p;
+});
+const updates = APP_MODE ? watchUpdates(ROOT, () => hostExe, (kind) => { for (const ws of clients.keys()) send(ws, { type: 'update-ready', kind }); }) : null;
+
+/**
+ * The saved workspace a folder belongs to: one with a tab in that very folder, else one with a tab in a
+ * folder below it, else (only for a folder with no conversations of its own) one above it. Newest first. The home folder never counts as "above", or a workspace with
+ * a shell tab at ~ would claim every folder on the machine. Safety-net saves ("Last session") are not workspaces.
+ */
+function workspaceFor(cwd: string): string | null {
+  const norm = (p: string) => path.resolve(p).replace(/[\\/]+$/, '');
+  const c = norm(cwd);
+  const home = norm(os.homedir());
+  const within = (a: string, b: string) => b !== home && (a === b || a.startsWith(b + path.sep));
+  const list = listWorkspaces().filter((w) => !SAFETY_NAME.test(w.name) && !suspect(w.name));
+  const exact = list.find((w) => w.folders.some((f) => norm(f) === c));
+  if (exact) return exact.name;
+  const below = list.find((w) => w.folders.some((f) => within(norm(f), c)));
+  if (below) return below.name;
+  // A workspace of a folder above claims this one only while it has no conversations of its own: a folder
+  // you have already worked in is its own project, and gets its own window.
+  let own = false;
+  try { own = fs.readdirSync(projectDirFor(c)).some((n) => n.endsWith('.jsonl')); } catch { /* never used with Claude Code */ }
+  return own ? null : list.find((w) => w.folders.some((f) => within(c, norm(f))))?.name ?? null;
+}
+
+/**
+ * The `sui` command: a window on `cwd`. With its workspace when the folder has one (brought to the front
+ * if that workspace is open already), otherwise a fresh tab in the folder. `win`: an empty window that is
+ * connected already (the first window after `sui` started the app); else a new window is asked for.
+ */
+function launchAt(cwd: string, useWorkspace: boolean, win?: string): { opened: 'workspace' | 'folder' | 'front'; name?: string } {
+  const name = useWorkspace ? workspaceFor(cwd) : null;
+  if (name) for (const [other, n] of windowWorkspace) if (n === name && windowHasClients(other)) {
+    const at = windowTabs(other).find((t) => !t.role) ?? windowTabs(other)[0];
+    if (at) toWindow(other, { type: 'focus-tab', tab: at.id, raise: true });
+    return { opened: 'front', name };
+  }
+  if (win) {
+    if (name && !openWorkspace(win, name)) return { opened: 'workspace', name };
+    openTab(win, cwd);
+    return { opened: 'folder' };
+  }
+  const id = crypto.randomUUID();
+  pendingCwd.set(id, cwd);
+  if (name) pendingWorkspace.set(id, name);
+  if (APP_MODE) host(`new-window ${id}`); else openWindow(id);
+  return { opened: name ? 'workspace' : 'folder', name: name ?? undefined };
+}
 
 // ---------- the phone view (remote.ts): what it may see and do ----------
 initRemote({
@@ -719,8 +862,18 @@ const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; if (body.length > 10_000) req.destroy(); });
     req.on('end', () => {
-      let cwd = os.homedir();
-      try { const c = JSON.parse(body).cwd; if (typeof c === 'string' && fs.statSync(c).isDirectory()) cwd = c; } catch { /* default */ }
+      let cwd = os.homedir(); let mode = 'tab'; let useWorkspace = true;
+      try {
+        const b = JSON.parse(body);
+        if (typeof b.cwd === 'string' && fs.statSync(b.cwd).isDirectory()) cwd = b.cwd;
+        if (b.mode === 'window') mode = 'window';
+        if (b.workspace === false) useWorkspace = false;
+      } catch { /* default */ }
+      if (mode === 'window') {
+        // The `sui` command: a window of its own on the folder, with the folder's workspace.
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(launchAt(cwd, useWorkspace)));
+        return;
+      }
       const target = lastWindow && windowHasClients(lastWindow) ? lastWindow : clients.values().next().value;
       if (target) {
         const tab = openTab(target, cwd);
@@ -772,13 +925,34 @@ server.on('upgrade', (req, sock, head) => {
     sendLater(ws);
     if (windowWorkspace.has(win)) send(ws, { type: 'workspace-name', name: windowWorkspace.get(win) });
     sendWelcome(ws);
-    if (!mine.length && !detached) {
-      // New window: first ever tab starts where we were launched (and auto-runs claude args).
-      const cwd = pendingCwd.get(win) ?? (firstTab ? startCwd : os.homedir());
-      pendingCwd.delete(win);
-      openTab(win, cwd, firstTab ? autoArgs : undefined);
-      firstTab = false;
+    if (updates?.kind()) send(ws, { type: 'update-ready', kind: updates.kind() });
+    const back = pendingRestore.get(win);
+    pendingRestore.delete(win);
+    if (back && !detached) {
+      restoreWindow(win, back); // a window reopened after a restart, or from the offer
+    } else if (!mine.length && !detached) {
+      const wsName = pendingWorkspace.get(win);
+      pendingWorkspace.delete(win);
+      if (!wsName && firstTab && resume?.restart) {
+        // Back from "restart to apply an update": every window as it was, without asking.
+        firstTab = false;
+        reopenWindows(win, resume.windows);
+      } else if (!wsName && firstTab && launch) {
+        // The first window after `sui` started the app: open what it asked for.
+        firstTab = false;
+        launchAt(launch.cwd, launch.workspace, win);
+      } else {
+        // New window: first ever tab starts where we were launched (and auto-runs claude args).
+        // A window `sui` asked for opens its workspace instead, or its folder if that fails.
+        const cwd = pendingCwd.get(win) ?? (firstTab ? startCwd : os.homedir());
+        pendingCwd.delete(win);
+        if (!wsName || openWorkspace(win, wsName)) openTab(win, cwd, firstTab && !wsName ? autoArgs : undefined);
+        if (firstTab && offer) offerWin = win; // an ordinary start: this window asks about last time's windows
+        firstTab = false;
+      }
     }
+    if (offer && offerWin === win) send(ws, offerMsg());
+    setTimeout(() => { if (windowHasClients(win)) sendOutside(win); }, 2500); // once its tabs know their folders
     ws.on('message', (raw) => {
       let m: any; try { m = JSON.parse(String(raw)); } catch { return; }
       if (m.type === 'list-workspaces') { send(ws, { type: 'workspaces', list: workspaceList() }); return; }
@@ -840,6 +1014,39 @@ server.on('upgrade', (req, sock, head) => {
       if (m.type === 'welcome') { sendWelcome(ws, !!m.fresh); return; }
       if (m.type === 'steward') { openSteward(win); return; }
       if ((m.type === 'remote-get' || m.type === 'remote-set') && !phoneView()) return;
+      if (m.type === 'reopen-windows' || m.type === 'reopen-dismiss') {
+        const recs = offer;
+        offer = null; offerWin = null;
+        if (recs && m.type === 'reopen-windows') reopenWindows(win, recs);
+        scheduleAutosave(); // from here on, the windows open now are the ones on record
+        return;
+      }
+      if (m.type === 'apply-update') {
+        if (!updates?.kind()) return;
+        if (updates.kind() === 'page') { for (const c of clients.keys()) send(c, { type: 'reload' }); updates.reloaded(); return; }
+        // The hosting app asks first if anything is mid-task, then quits and starts again.
+        recordWindows(true);
+        frozenUntil = Date.now() + 20_000;
+        host('restart');
+        return;
+      }
+      if (m.type === 'adopt-sessions') {
+        // Asked for by you, per session: end it in its terminal, then resume the conversation in a tab here.
+        const want = (Array.isArray(m.items) ? m.items : []).slice(0, 20).filter((i: any) => Number.isInteger(i?.pid) && typeof i.sessionId === 'string');
+        void (async () => {
+          let failed = 0;
+          for (const i of want) {
+            const s = await endOutside(i.pid, i.sessionId, ourPids());
+            if (!s) { failed++; continue; }
+            if ([...tabs.values()].some((t) => t.sessionId === s.sessionId) || [...resumeIds.values()].includes(s.sessionId)) continue; // open here already
+            const tab = restoreTab(win, { cwd: s.cwd, sessionId: s.sessionId, title: s.name || path.basename(s.cwd), claude: true });
+            toWindow(win, { type: 'focus-tab', tab: tab.id });
+          }
+          if (failed) toWindow(win, { type: 'toast', text: failed === 1 ? 'One session could not be stopped where it runs. It was left alone.' : `${failed} sessions could not be stopped where they run. They were left alone.` });
+          sendOutside(win);
+        })();
+        return;
+      }
       if (m.type === 'grokbot-list') { send(ws, { type: 'grokbots', bots: grokBots(), main: grokbotAgent() }); return; }
       if (m.type === 'grokbot-show' && typeof m.bot === 'string') { showGrokBot(m.bot); return; }
       if (m.type === 'remote-get') { send(ws, { type: 'remote', ...remoteStatus() }); return; }
@@ -990,6 +1197,7 @@ server.on('upgrade', (req, sock, head) => {
     });
     ws.on('close', () => {
       clients.delete(ws);
+      setTimeout(scheduleAutosave, 4000).unref(); // still gone by then: it is no longer one of the open windows
       // Window closed (not just reloading or asleep): end its tabs after a grace period.
       if (!windowHasClients(win)) windowIdle.set(win, setTimeout(() => windowGone(win), GRACE_MS));
     });

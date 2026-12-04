@@ -25,7 +25,7 @@ export interface Dialog {
 }
 
 /** See Screen.bottom. */
-export interface Bottom { rows: number; blank: number; foot: number; empty: boolean }
+export interface Bottom { rows: number; blank: number; foot: number; empty: boolean; hint?: string }
 
 const OPTION_1 = /^\s*❯\s*1\.\s+(\S.*)$/; // highlighted first option
 const OPTION_2 = /^\s*2\.\s+\S/;
@@ -138,7 +138,9 @@ export class Screen {
    * a whole choice dialog (its question and options). The app sizes the terminal pane to it.
    * `rows`: how many rows that is. `blank`: empty rows under it (an agent that draws from the top leaves
    * some). `foot`: rows under the input box (status line, hints). `empty`: it is an input box with nothing
-   * typed in it, so the app's own text box can stand in for it. Null: nothing recognizable on screen.
+   * typed in it, so the app's own text box can stand in for it. `hint`: what the agent draws in its empty box
+   * (a suggested next message, an example), which the app's text box would otherwise cover. Null: nothing
+   * recognizable on screen.
    */
   bottom(): Bottom | null {
     const b = this.term.buffer.active;
@@ -170,7 +172,8 @@ export class Screen {
     const empty = low - cut === 2 && !text.replace(/^\s*[❯>]/, '').replace(/[█▌▏│]/g, '').trim();
     // Down to the last row with anything on it, not the bottom of the screen: an agent that draws from the
     // top (Antigravity, or Claude Code in a fresh terminal) leaves empty rows under its footer.
-    return { rows: last - cut + 1, blank, foot: last - low, empty };
+    const hint = empty ? lines[cut + 1]!.replace(/^\s*[❯>]/, '').replace(/[█▌▏│]/g, '').trim().slice(0, 300) : '';
+    return { rows: last - cut + 1, blank, foot: last - low, empty, ...(hint ? { hint } : {}) };
   }
 
   /**

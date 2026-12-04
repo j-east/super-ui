@@ -1,0 +1,48 @@
+#!/bin/sh
+# super-ui (or sui): open Super UI on a folder, with the workspace that folder belongs to.
+#
+#   super-ui              this folder
+#   super-ui ~/code/app   that folder
+#   super-ui --new        a fresh window on the folder, even if it has a workspace
+#   super-ui --tab        a tab in the front window instead of a window of its own
+#
+# Running already: the app is asked over its local port. Not running: the request is left in
+# launch.json for the server to pick up, and the app is started.
+set -e
+DATA="$HOME/Library/Application Support/claude-pane"
+DIR=""; MODE=window; WORKSPACE=true
+for a in "$@"; do
+  case "$a" in
+    --new) WORKSPACE=false ;;
+    --tab) MODE=tab ;;
+    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "$(basename "$0"): unknown option $a" >&2; exit 2 ;;
+    *) DIR="$a" ;;
+  esac
+done
+DIR="$(cd "${DIR:-.}" 2>/dev/null && pwd -P)" || { echo "$(basename "$0"): no such folder" >&2; exit 1; }
+json_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+BODY="{\"cwd\":\"$(json_str "$DIR")\",\"mode\":\"$MODE\",\"workspace\":$WORKSPACE}"
+
+# Running already?
+if [ -f "$DATA/instance.json" ]; then
+  INST="$(cat "$DATA/instance.json")"
+  PORT="$(printf '%s' "$INST" | sed -n 's/.*"port":\([0-9]*\).*/\1/p')"
+  TOKEN="$(printf '%s' "$INST" | sed -n 's/.*"token":"\([0-9a-f]*\)".*/\1/p')"
+  if [ -n "$PORT" ] && [ -n "$TOKEN" ]; then
+    REPLY="$(curl -s -m 3 -X POST "http://127.0.0.1:$PORT/api/open?t=$TOKEN" -H 'content-type: application/json' --data-binary "$BODY" 2>/dev/null)" || REPLY=""
+    case "$REPLY" in
+      ok) echo "Opened a tab in Super UI at $DIR"; exit 0 ;;
+      *'"opened":"front"'*) echo "Brought workspace \"$(printf '%s' "$REPLY" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')\" to the front"; exit 0 ;;
+      *'"opened":"workspace"'*) echo "Opened workspace \"$(printf '%s' "$REPLY" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')\""; exit 0 ;;
+      *'"opened":"folder"'*) echo "Opened Super UI at $DIR"; exit 0 ;;
+    esac
+  fi
+fi
+
+# Not running (or not answering): leave the request for the server, then start the app.
+mkdir -p "$DATA"
+printf '{"cwd":"%s","workspace":%s,"at":%s}\n' "$(json_str "$DIR")" "$WORKSPACE" "$(date +%s)" > "$DATA/launch.json"
+chmod 600 "$DATA/launch.json"
+open -b world.pathwriter.claude-super-ui 2>/dev/null || open -a "Super UI" || { rm -f "$DATA/launch.json"; echo "$(basename "$0"): Super UI is not installed" >&2; exit 1; }
+echo "Starting Super UI at $DIR"

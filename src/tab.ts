@@ -200,6 +200,8 @@ export class Tab {
   debug(): Promise<Record<string, unknown>> { return this.watch.debug(); }
   get cwd(): string { return this.shellCwd; }
   get claudeRunning(): boolean { return !!this.watch.current(); }
+  /** The process id of the agent running in this tab, if one is. */
+  get agentPid(): number | null { return this.watch.current()?.pid ?? null; }
   /** Claude is mid-task (printing), as opposed to waiting at its prompt. */
   get working(): boolean { return this.busy; }
   get labelText(): string | null { return this.label?.label ?? null; }

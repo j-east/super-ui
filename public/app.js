@@ -488,6 +488,112 @@ document.body.append(fixDlg);
   });
 }
 
+// ---------- Super UI's own files changed while it runs: offer to apply it ----------
+{
+  const card = document.createElement('div');
+  card.className = 'gb-offer up-offer';
+  card.hidden = true;
+  card.innerHTML = '<b></b><span></span><div><button type="button" class="up-later">Later</button><button type="button" class="primary up-go"></button></div>';
+  let kind = null, stuck;
+  const show = () => {
+    clearTimeout(stuck);
+    card.hidden = !kind;
+    if (!kind) return;
+    card.querySelector('b').textContent = 'Super UI was updated';
+    card.querySelector('span').textContent = kind === 'page'
+      ? 'Its windows have changes to load. Your sessions keep running.'
+      : 'Restart to apply it. Every window comes back with its tabs, and each conversation is resumed.';
+    const go = card.querySelector('.up-go');
+    go.disabled = false;
+    go.textContent = kind === 'page' ? 'Reload windows' : 'Restart to apply';
+  };
+  card.querySelector('.up-later').onclick = () => { card.hidden = true; }; // until the next change
+  card.querySelector('.up-go').onclick = (e) => {
+    send({ type: 'apply-update' });
+    if (kind !== 'app') return;
+    e.target.disabled = true;
+    e.target.textContent = 'Restarting…';
+    // Still here: the restart was cancelled, or this copy of the app is too old to restart itself.
+    stuck = setTimeout(() => { show(); card.querySelector('span').textContent = 'Still running. To apply the update, quit Super UI (⌘Q) and open it again.'; }, 20000);
+  };
+  document.addEventListener('update-ready', (e) => { kind = e.detail.kind || null; show(); });
+  queueMicrotask(() => gbOffers.prepend(card)); // the corner the offer cards share (made below)
+}
+
+// ---------- Claude Code sessions running in a terminal outside the app, in a folder this window works in ----------
+{
+  const card = document.createElement('div');
+  card.className = 'gb-offer up-offer out-offer';
+  card.hidden = true;
+  card.innerHTML = '<b></b><span class="out-what"></span><ul class="out-list"></ul><span class="out-note"></span><div><button type="button" class="out-later">Leave them</button><button type="button" class="primary out-go"></button></div>';
+  const q = (s) => card.querySelector(s);
+  const left = new Set(); // sessions you chose to leave where they are
+  let items = [];
+  const show = () => {
+    const list = items.filter((i) => !left.has(i.pid));
+    card.hidden = !list.length;
+    if (!list.length) return;
+    const n = list.length, also = list.filter((i) => i.also).length, busy = list.filter((i) => i.busy).length;
+    q('b').textContent = also ? (also === 1 ? 'A conversation is open in two places' : `${also} conversations are open in two places`)
+      : n === 1 ? 'A session is running in a terminal here' : `${n} sessions are running in terminals here`;
+    q('.out-what').textContent = also
+      ? 'It is running in a terminal window and in a tab here. Two copies writing to one conversation can tangle it.'
+      : 'They are in this folder but outside Super UI, so closing their terminal window ends them.';
+    q('.out-list').replaceChildren(...list.map((i) => {
+      const li = document.createElement('li');
+      li.textContent = i.title + (i.also ? ' (also in a tab here)' : '') + (i.busy ? ' (working now)' : '');
+      return li;
+    }));
+    q('.out-note').textContent = 'Moving one ends it in its terminal and resumes the conversation in a tab here. After that its terminal window is safe to close.'
+      + (busy ? ' One that is working now stops mid-turn.' : '');
+    q('.out-go').disabled = false;
+    q('.out-go').textContent = n === 1 ? 'Move it here' : `Move all ${n} here`;
+  };
+  q('.out-later').onclick = () => { for (const i of items) left.add(i.pid); show(); };
+  q('.out-go').onclick = () => {
+    q('.out-go').disabled = true;
+    q('.out-go').textContent = 'Moving…';
+    send({ type: 'adopt-sessions', items: items.filter((i) => !left.has(i.pid)).map((i) => ({ pid: i.pid, sessionId: i.sessionId })) });
+  };
+  document.addEventListener('outside-sessions', (e) => { items = e.detail.items ?? []; show(); });
+  queueMicrotask(() => gbOffers.prepend(card));
+}
+
+// ---------- The windows that were open last time: offer them back ----------
+const backDlg = document.createElement('dialog');
+backDlg.className = 'ws-dialog cu-dialog st-dialog';
+backDlg.innerHTML = `
+  <header><h2></h2><button class="ws-x" title="Close (Esc)">×</button></header>
+  <section class="cu-body">
+    <p class="fx-what">Each conversation is resumed where it stopped.</p>
+    <ul class="ws-titles bk-list"></ul>
+    <div class="st-foot"><button type="button" class="st-cancel">Not now</button><button type="button" class="primary bk-go"></button></div>
+  </section>`;
+document.body.append(backDlg);
+{
+  const q = (s) => backDlg.querySelector(s);
+  let answer = 'reopen-dismiss';
+  q('.ws-x').onclick = q('.st-cancel').onclick = () => backDlg.close();
+  q('.bk-go').onclick = () => { answer = 'reopen-windows'; backDlg.close(); };
+  backDlg.addEventListener('close', () => send({ type: answer }));
+  document.addEventListener('reopen-offer', (e) => {
+    const list = e.detail.windows ?? [];
+    if (!list.length || backDlg.open) return;
+    answer = 'reopen-dismiss';
+    const n = list.length;
+    q('h2').textContent = n === 1 ? 'Reopen the window you had open?' : `Reopen the ${n} windows you had open?`;
+    q('.bk-go').textContent = n === 1 ? 'Reopen it' : `Reopen all ${n}`;
+    q('.bk-list').replaceChildren(...list.map((w) => {
+      const li = document.createElement('li');
+      const more = w.tabs > w.titles.length ? ` and ${w.tabs - w.titles.length} more` : '';
+      li.textContent = `${w.name || 'Unnamed window'}: ${w.titles.join(', ')}${more}`;
+      return li;
+    }));
+    backDlg.showModal();
+    q('.bk-go').focus();
+  });
+}
+
 // ---------- Grok Bot: where your bots stand, a new task, and the offer a session can make ----------
 const gbDlg = document.createElement('dialog');
 gbDlg.className = 'ws-dialog cu-dialog st-dialog';
@@ -584,7 +690,7 @@ document.body.append(gbDlg, gbOffers);
     yes.onclick = () => { card.remove(); show({ view: views.get(m.tab), text: m.text }); };
     row.append(no, yes); card.append(b, sp, row);
     gbOffers.append(card);
-    while (gbOffers.children.length > 3) gbOffers.firstChild.remove();
+    while (gbOffers.querySelectorAll('.gb-offer:not(.up-offer)').length > 3) gbOffers.querySelector('.gb-offer:not(.up-offer)').remove();
   });
 }
 
@@ -887,7 +993,8 @@ function onMessage(m) {
   if (m.type === 'found-sessions') { setFound(m); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'toast') { toast(m.text); return; }
   if (m.type === 'remote') { showPhone(m); return; }
-  if (m.type === 'grokbots' || m.type === 'grokbot-offer' || m.type === 'workspace-damaged') { document.dispatchEvent(new CustomEvent(m.type, { detail: m })); return; }
+  if (m.type === 'reload') { location.reload(); return; }
+  if (m.type === 'grokbots' || m.type === 'grokbot-offer' || m.type === 'workspace-damaged' || m.type === 'update-ready' || m.type === 'reopen-offer' || m.type === 'outside-sessions') { document.dispatchEvent(new CustomEvent(m.type, { detail: m })); return; }
   if (m.type === 'grokbot-sent') { const v = views.get(m.tab); if (v?.input) { v.input.value = ''; v.sizeComposer?.(); } return; }
   if (m.type === 'pick-folder') { native?.postMessage({ type: 'choose-folder', tab: m.tab, cwd: m.cwd }); return; }
   if (m.type === 'workspace-name') { // this window is a workspace: the button becomes it, and opens its properties
