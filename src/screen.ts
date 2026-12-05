@@ -162,6 +162,13 @@ export class Screen {
     if (opt >= Math.max(0, last - 12) && lines.slice(opt + 1, opt + 6).some((l) => OPTION_2.test(l))) {
       let cut = -1;
       for (let i = opt - 1; i >= Math.max(0, opt - 40); i--) if (RULE.test(lines[i]!)) { cut = i; break; }
+      // Codex draws no rule: its question is the indented block above the options, down from the conversation.
+      if (cut < 0 && lines[opt]!.trimStart().startsWith('›')) {
+        let top = opt - 1;
+        while (top >= 0 && opt - top <= 40 && !CODEX_CELL.test(lines[top]!) && (!lines[top]!.trim() || /^\s/.test(lines[top]!))) top--;
+        cut = top + 1;
+        while (cut < opt && !lines[cut]!.trim()) cut++;
+      }
       if (cut < 0) cut = Math.max(0, opt - 6);
       return { rows: last - cut + 1, blank, foot: 0, empty: false };
     }
@@ -174,10 +181,10 @@ export class Screen {
     if (cut < 0) return null; // no recognizable box: leave the pane alone
     let text = '';
     for (let y = cut + 1; y < low; y++) text += this.typed(y);
-    const empty = low - cut === 2 && !text.replace(/^\s*[❯>]/, '').replace(/[█▌▏│]/g, '').trim();
+    const empty = low - cut === 2 && !text.replace(/^\s*[❯>›]/, '').replace(/[█▌▏│]/g, '').trim();
     // Down to the last row with anything on it, not the bottom of the screen: an agent that draws from the
     // top (Antigravity, or Claude Code in a fresh terminal) leaves empty rows under its footer.
-    const hint = empty ? lines[cut + 1]!.replace(/^\s*[❯>]/, '').replace(/[█▌▏│]/g, '').trim().slice(0, 300) : '';
+    const hint = empty ? lines[cut + 1]!.replace(/^\s*[❯>›]/, '').replace(/[█▌▏│]/g, '').trim().slice(0, 300) : '';
     return { rows: last - cut + 1, blank, foot: last - low, empty, ...(hint ? { hint } : {}) };
   }
 
