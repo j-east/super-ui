@@ -185,11 +185,13 @@ because Antigravity has no way to add a tool for a single session. **Disconnect*
 the app the plugin does nothing. A new conversation's very first turn can come before Antigravity has
 connected the tool; from the second turn it is there.
 
-**Codex (experimental).** Type `codex` in a tab and OpenAI's Codex CLI gets a ⬡ tab with its
-conversation rendered above the terminal, a label, a place in your workspace and a resume when you reopen
-it. That is all so far: it was written from Codex's published log format and has not been run against
-Codex itself. Question cards, the text box and the terminal's auto-fit do not know Codex's screen yet.
-If you use Codex, this is the best place to [help](#help-make-it-good).
+**Codex (beta).** Type `codex` in a tab and OpenAI's Codex CLI gets a ⬡ tab like the others: its
+conversation rendered above the terminal with each tool call folded to a line, a label, the status dot,
+its approval questions and other choices as cards, the text box, a terminal pane sized to its input box,
+a place in your workspace and a resume when you reopen the window. **Send to Codex** from another tab
+opens a Codex tab with the brief pasted in. Checked against Codex 0.174. Codex does not need a ChatGPT
+plan to try this: `codex --oss` runs it against a local model through Ollama. Still Claude-only: the
+Registrar tool, lanes and Split in two. If you run Codex every day, [say what breaks](#help-make-it-good).
 
 **Grok Bot (Mac).** If the Grok Bot app is installed, a **⚡ Grok Bot** button lists your bots and shows
 which ones are waiting on you. From there, or from the Send to menu, you can give a bot a new task: pick
@@ -311,8 +313,9 @@ fix: open the PR.
 
 Good places to start:
 
-- **Codex.** The support was written from documentation by someone who does not run Codex. If you do,
-  one session will show what is wrong, and question cards and the text box are still to do.
+- **Codex.** Works end to end as of Codex 0.174, tested with a local model through Ollama rather than
+  a ChatGPT account. The parts most likely to drift are its question layouts and its log lines, so a
+  session that looks wrong is a good bug report. Giving Codex the Registrar tool is open too.
 - **Windows.** New and lightly tested. Bug reports with steps are as welcome as fixes.
 - **Another agent.** Each agent is a small module that finds its session log and reads its lines
   (`src/agy.ts` and `src/codex.ts` are the two examples). Gemini CLI, opencode and others would fit the

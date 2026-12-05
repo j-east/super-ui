@@ -58,7 +58,7 @@ are not detected.
 - **`native/`** The macOS shell: windows, menus, notifications, quit warnings. It starts the server and
   stops it when the app quits.
 - **`src/`** The server. `tab.ts` owns a shell in a pty and a headless copy of its screen. `procwatch.ts`
-  notices when `claude` (or `agy`) starts in it, `transcript.ts` follows that session's log, `screen.ts` reads
+  notices when `claude` (or `agy`, or `codex`) starts in it, `transcript.ts` follows that session's log, `screen.ts` reads
   dialogs off the screen, `labeler.ts` writes tab labels, `registrar.ts` keeps the per-project record
   and `recordtool.ts` serves it to sessions.
 - **`public/`** The page, in plain JavaScript modules with no build step.
@@ -167,10 +167,10 @@ pre-approved, so Claude Code asks before a session restarts itself. Hand off typ
 for a handoff document followed by a `restart_session` call with mode `fresh`. Split opens a sub-tab
 in the same group running `claude --resume <id> --fork-session`.
 
-## Other agents: Antigravity
+## Other agents: Antigravity and Codex
 
-A tab's agent is whatever agent process is the child of its shell: `procwatch.ts` recognises `claude`
-and `agy` and reports which (`kind`). Everything past that point works on display entries, so a second
+A tab's agent is whatever agent process is the child of its shell: `procwatch.ts` recognises `claude`,
+`agy` and `codex` and reports which (`kind`). Everything past that point works on display entries, so a second
 agent needs three things, all in `src/agy.ts` for Antigravity:
 
 - **Which conversation.** `agy` holds `~/.gemini/antigravity-cli/presence/<id>.lock` open for the
@@ -183,7 +183,7 @@ agent needs three things, all in `src/agy.ts` for Antigravity:
   the same entries `transcript.ts` makes. Results carry no id; they follow their calls in order.
 
 `TranscriptFollower` takes the locator and the parser as arguments. `screen.ts` reads Antigravity's
-dialogs with `dialog(true)`: `>` for the cursor, a `↑/↓ Navigate` line required below, rows picked with
+dialogs with `dialog('agy')`: `>` for the cursor, a `↑/↓ Navigate` line required below, rows picked with
 arrow keys. `agents.ts` holds the commands typed per agent (`agy`, `agy -c`, `agy --conversation <id>`).
 A saved tab, and an Unfinished tray entry, records `agent: "agy"` so it is resumed with the right one.
 
@@ -208,7 +208,25 @@ there, since a new build can move Node.
 not write under `~/.claude` or `~/.gemini`, and avoids causing such writes: the trust question is
 answered automatically for Claude Code only, because Antigravity saves a yes in its global settings.
 
-Not done: lanes for Antigravity. Past Antigravity sessions are not in Resume or
+**Codex** (`src/codex.ts`). Codex writes `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`
+(default `~/.codex`), one JSON line per item: `session_meta` first (id, cwd), then `response_item` lines
+for the conversation and `event_msg` lines for its own screen, which are skipped along with its
+bookkeeping lines. It does not say which file a process writes, so `CodexLocator` takes the id from a
+`codex resume <id>` command line, else the newest log for the tab's folder written since codex started
+that no other tab has claimed. `codexParser()` reads message, reasoning, function_call and
+function_call_output items; `exec_command` results lose the Chunk ID / exit code header Codex puts in
+front of them, and `apply_patch` calls are summarised by the files they touch. `screen.ts` reads Codex's
+questions with `dialog('codex')`: `›` for the cursor, numbered rows, no rule above (the question is the
+indented block under the last line of the conversation), a key-hint line below required ("Press enter
+to confirm or esc to cancel"), rows picked with arrows. Its input box sits between two rules like Claude
+Code's, with `›` and a dim placeholder, so the text box and auto-fit needed only that character. A tab
+with a question showing counts as idle even while Codex keeps redrawing. Checked against Codex 0.174,
+with a local model: `codex --oss --local-provider ollama -m <model>` needs no OpenAI account, or set
+`model_provider = "ollama"` and `model` in `~/.codex/config.toml` so plain `codex` and `codex resume`
+use it. Not done for Codex: the Registrar tool (Codex takes `-c mcp_servers...` overrides, so it is
+possible), lanes, Split in two.
+
+Antigravity and Codex sessions cannot open lanes themselves (no `open_lane`), but Send to opens either as a lane. Past Antigravity and Codex sessions are not in Resume or
 Find a session. Names in the code still say "claude" where they mean "an agent" (`claudeRunning`,
 `mode: 'claude'`).
 
