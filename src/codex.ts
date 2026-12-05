@@ -1,11 +1,13 @@
 // OpenAI's Codex CLI (`codex`): which session log a running codex writes, and how its lines read.
-// EXPERIMENTAL: written from Codex's published log format, not against a running Codex.
+// Checked against Codex 0.174 (December 2026); like Claude Code's files, the format can change with any update.
 //
 // What Codex keeps on disk, under $CODEX_HOME (default ~/.codex):
 //   sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl   one JSON line per item
 // A line is { timestamp, type, payload }. `session_meta` opens the file (id, cwd). `response_item` lines
 // are the conversation: message, reasoning, function_call, function_call_output and their variants.
-// `event_msg` lines repeat the same things for Codex's own screen and are skipped.
+// `event_msg` lines repeat the same things for Codex's own screen and are skipped, as are its bookkeeping
+// lines (turn_context, world_state, token_usage_record). Codex also keeps a SQLite index of its threads
+// (state_*.sqlite); the log file is enough here.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -84,15 +86,36 @@ export class CodexLocator {
 }
 
 const textOf = (content: unknown): string => (Array.isArray(content) ? content : [])
-  .map((c: any) => (typeof c?.text === 'string' ? c.text : '')).filter(Boolean).join('\n');
+  .map((c: any) => (typeof c?.text === 'string' ? c.text : c?.type === 'input_image' ? '[image]' : '')).filter(Boolean).join('\n');
+
+/** A patch's files, as "Add a.ts, Update b.ts": what Codex's apply_patch is doing, in a few words. */
+function patchSummary(patch: string): string {
+  const ops = [...patch.matchAll(/^\*\*\* (Add|Update|Delete) File: (.+)$/gm)].map((m) => `${m[1]} ${m[2]!.trim()}`);
+  return ops.length ? ops.join(', ').slice(0, 160) : patch.split('\n')[0]!.slice(0, 160);
+}
 
 function toolSummary(args: any): string {
-  if (typeof args === 'string') return args.split('\n')[0]!.slice(0, 160);
+  if (typeof args === 'string') return args.startsWith('*** Begin Patch') ? patchSummary(args) : args.split('\n')[0]!.slice(0, 160);
   if (!args || typeof args !== 'object') return '';
   const cmd = args.command ?? args.cmd;
   if (Array.isArray(cmd)) return (cmd[0] === 'bash' && cmd[1] === '-lc' ? String(cmd[2] ?? '') : cmd.join(' ')).split('\n')[0]!.slice(0, 160);
-  for (const v of [cmd, args.path, args.query, args.input, args.url, ...Object.values(args)]) if (typeof v === 'string' && v) return v.split('\n')[0]!.slice(0, 160);
+  for (const v of [cmd, args.path, args.query, args.input, args.patch, args.url, ...Object.values(args)]) {
+    if (typeof v === 'string' && v) return v.startsWith('*** Begin Patch') ? patchSummary(v) : v.split('\n')[0]!.slice(0, 160);
+  }
   return '';
+}
+
+/**
+ * A shell tool's result, without the bookkeeping Codex puts in front of it:
+ *   Chunk ID: 5fd07b / Wall time: 0.0002 seconds / Process exited with code 0 / Original token count: 8 / Output:
+ * Returns the output itself and the exit code, if the header named one.
+ */
+function shellResult(text: string): { text: string; code: number | undefined } {
+  if (!/^Chunk ID: /.test(text)) return { text, code: undefined };
+  const at = text.indexOf('\nOutput:\n');
+  const head = at >= 0 ? text.slice(0, at) : text;
+  const code = Number(head.match(/^Process exited with code (-?\d+)$/m)?.[1]);
+  return { text: at >= 0 ? text.slice(at + '\nOutput:\n'.length) : text, code: Number.isFinite(code) ? code : undefined };
 }
 
 /** Reads Codex's log lines into display entries. One reader per file. */
@@ -101,8 +124,10 @@ export function codexParser(): (line: string) => Entry[] {
   return (line) => {
     let d: any;
     try { d = JSON.parse(line); } catch { return []; }
+    // You pressed Esc: Codex stops the turn and says so only in its screen events.
+    if (d?.type === 'event_msg' && d.payload?.type === 'turn_aborted') return [{ kind: 'note', id: `cx${n++}`, text: 'Interrupted' }];
     // Current files wrap each item in { type: 'response_item', payload }; older ones are the bare item.
-    const p = d?.type === 'response_item' ? d.payload : d?.payload === undefined ? d : null;
+    const p = d?.type === 'response_item' ? d.payload : d?.type === undefined && d?.payload === undefined ? d : null;
     if (!p || typeof p.type !== 'string') return [];
     const id = `cx${n++}`;
     if (p.type === 'message') {
@@ -127,10 +152,19 @@ export function codexParser(): (line: string) => Entry[] {
     if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output' || p.type === 'local_shell_call_output') {
       let out: any = p.output;
       if (typeof out === 'string') { try { const j = JSON.parse(out); if (j && typeof j === 'object') out = j; } catch { /* plain text */ } }
-      let text: string = typeof out === 'string' ? out : typeof out?.output === 'string' ? out.output : typeof out?.content === 'string' ? out.content : JSON.stringify(out ?? '');
-      const code = typeof out === 'object' ? out?.metadata?.exit_code : undefined;
+      // The output is a string, a { output, metadata } object, or (an MCP tool) a list of content items.
+      let text: string = typeof out === 'string' ? out : typeof out?.output === 'string' ? out.output : typeof out?.content === 'string' ? out.content
+        : Array.isArray(out) ? textOf(out) : JSON.stringify(out ?? '');
+      const r = shellResult(text);
+      text = r.text;
+      const code = r.code ?? (typeof out === 'object' ? out?.metadata?.exit_code : undefined);
       if (text.length > RESULT_LIMIT) text = text.slice(0, RESULT_LIMIT) + `\n… (${text.length - RESULT_LIMIT} more chars)`;
       return [{ kind: 'result', id, toolId: String(p.call_id ?? ''), text, isError: (typeof code === 'number' && code !== 0) || out?.success === false }];
+    }
+    // Codex compacted the conversation: the summary it kept, as the marker Claude Code's compaction gets.
+    if (p.type === 'compacted') {
+      const text = typeof p.message === 'string' ? p.message : textOf(p.message);
+      return [{ kind: 'compact', id, text }];
     }
     return [];
   };
