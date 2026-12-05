@@ -276,7 +276,7 @@ function showTabCard(t, v, n) {
     if (v.title && v.title !== head) tabCard.append(row('tc-title', v.title));
     const state = v.mode !== 'claude' ? 'Shell' : v.attention === 'input' ? 'Waiting for you'
       : v.busy ? 'Working…' : v.attention ? 'Finished' : 'Ready';
-    tabCard.append(row('tc-meta', `${state}${v.mode === 'claude' && v.agent !== 'claude' ? ` · ${v.agentName}${v.agent === 'codex' ? ' (experimental)' : ''}` : ''} · ${v.tilde(v.cwd)}${n <= 9 ? ` · ⌘${n}` : ''}`));
+    tabCard.append(row('tc-meta', `${state}${v.mode === 'claude' && v.agent !== 'claude' ? ` · ${v.agentName}${v.agent === 'codex' ? ' (beta)' : ''}` : ''} · ${v.tilde(v.cwd)}${n <= 9 ? ` · ⌘${n}` : ''}`));
     tabCard.hidden = false;
     const r = t.getBoundingClientRect();
     // Beside the tab list, level with the tab.

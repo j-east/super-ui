@@ -35,7 +35,7 @@ const NOTE = 'Other Claude Code sessions are working in this project at the same
 function installedNote(steward: boolean): string {
   const out: string[] = [];
   if (steward) {
-    const others = [hasAgy() ? 'Antigravity (agent "antigravity")' : '', hasCodex() ? 'Codex (agent "codex", experimental here: its conversation is shown and resumed, nothing more)' : ''].filter(Boolean);
+    const others = [hasAgy() ? 'Antigravity (agent "antigravity")' : '', hasCodex() ? 'Codex (agent "codex")' : ''].filter(Boolean);
     out.push(others.length ? `Besides Claude Code, this computer has ${others.join(' and ')}. Open a session in one of them only when the user names it.`
       : 'Claude Code is the only agent installed on this computer: do not offer sessions in another one.');
   }

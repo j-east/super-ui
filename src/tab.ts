@@ -31,6 +31,11 @@ const LIVE_EVERY = 400;        // live preview refresh while working
  * pasted too (a hand-off's summary), and an escape or Ctrl+C in it must not act as a key press.
  */
 const pasteable = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
+/**
+ * Output that changes nothing on screen: a terminal-title update and nothing else. Codex sends one every
+ * second while it waits on you ("Action Required" blinking in the title), which must not count as work.
+ */
+const titleOnly = (data: string) => !data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').length;
 
 export class Tab {
   private shell: PtySession;
@@ -67,6 +72,7 @@ export class Tab {
   private idleSince = Date.now();       // when Claude last stopped working (for the inbox)
   private label: Label | null = null; // a few words + a sentence about the session, for the tab
 
+  private lastOutputAt = 0;    // last output that drew something (not a title-only update)
   private lastWorkAt = 0;      // last output that wasn't just echo of your typing
   private ignoreUntil = 0;
   private snapAt = 0; private lastSnapCheck = 0; snap: Bottom = { rows: 0, blank: 0, foot: 0, empty: false }; // the agent's input box on screen
@@ -82,7 +88,10 @@ export class Tab {
     const sh = shellCommand();
     this.shell = new PtySession(sh.file, sh.args, cwd, { ...sh.env, ...env });
     this.shell.onData((data) => {
-      if (Date.now() > this.ignoreUntil) this.lastWorkAt = Date.now();
+      if (!titleOnly(data)) {
+        this.lastOutputAt = Date.now();
+        if (Date.now() > this.ignoreUntil) this.lastWorkAt = Date.now();
+      }
       this.screen.write(data);
       this.watch?.feed(data);
       this.emit({ type: 'output', data });
@@ -414,12 +423,12 @@ export class Tab {
   private tick(): void {
     const now = Date.now();
     const claude = !!this.watch.current();
-    const quietFor = now - this.shell.lastOutputAt;          // any output (for prompt stability)
+    const quietFor = now - this.lastOutputAt;                // any output that drew (for prompt stability)
     const busy = claude && now - this.lastWorkAt < BUSY_WINDOW; // output that wasn't your typing
     if (busy !== this.busy) { this.busy = busy; if (!busy) this.idleSince = now; this.emit({ type: 'activity', busy }); }
     // The dialog on screen, re-read once the screen has settled after new output.
-    if (this.shell.lastOutputAt !== this.dialogAt && quietFor >= 250) {
-      this.dialogAt = this.shell.lastOutputAt;
+    if (this.lastOutputAt !== this.dialogAt && quietFor >= 250) {
+      this.dialogAt = this.lastOutputAt;
       this.setDialog(claude ? this.readDialog() : null);
     } else if (this.dialog && quietFor < 250 && now - this.dialogChecked >= 400) {
       // Answered, and Claude went straight back to work: its spinner keeps the screen from ever
@@ -439,8 +448,8 @@ export class Tab {
       setTimeout(() => this.relabel(), 3000); // a turn ended: the transcript has its last messages by then
       this.busyStart = 0;
     }
-    if (this.shell.lastOutputAt !== this.snapAt && now - this.lastSnapCheck >= LIVE_EVERY) {
-      this.snapAt = this.shell.lastOutputAt; this.lastSnapCheck = now;
+    if (this.lastOutputAt !== this.snapAt && now - this.lastSnapCheck >= LIVE_EVERY) {
+      this.snapAt = this.lastOutputAt; this.lastSnapCheck = now;
       // Nothing recognizable (a menu, a redraw in between): the pane keeps its size, but the text box steps aside.
       // Antigravity's queued messages are only on its screen (see Screen.agyQueue).
       if (this.agent === 'agy') {
@@ -454,7 +463,7 @@ export class Tab {
     else if (!busy || !this.liveArmed) this.setLive('');
 
     // Re-scan the screen for a prompt only when something new was printed.
-    if (this.shell.lastOutputAt !== this.promptAt) { this.promptAt = this.shell.lastOutputAt; this.promptCache = undefined; }
+    if (this.lastOutputAt !== this.promptAt) { this.promptAt = this.lastOutputAt; this.promptCache = undefined; }
     if (quietFor >= LUNATIC_QUIET && this.promptCache === undefined) this.promptCache = this.screen.prompt();
     const prompt = quietFor >= LUNATIC_QUIET ? this.promptCache ?? null : null;
     if (!prompt && quietFor >= LUNATIC_QUIET) this.lastSig = ''; // prompt gone: a new one may be answered

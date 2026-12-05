@@ -25,7 +25,8 @@ function monoRatio() {
   probe.remove();
   return ratio;
 }
-const SPINNER = /^\s*\S\s+\S.*…\s*\(/; // e.g. "✶ Symbioting… (10s · ↓ 317 tokens)"
+// Claude Code's "✶ Symbioting… (10s · ↓ 317 tokens)", Codex's "• Working (10s • esc to interrupt)".
+const SPINNER = /^\s*\S\s+\S.*(…\s*\(|\(\d+s • esc to interrupt\))/;
 const PLAIN = new Set(['text', 'txt', 'plain', 'plaintext', 'none', 'md', 'markdown']);
 /** Highlight only fences that name a real language; unlabeled/plain-text blocks (often prose) wrap instead. */
 function highlight(code) {
