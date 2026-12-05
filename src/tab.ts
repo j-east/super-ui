@@ -285,7 +285,7 @@ export class Tab {
     const keys = Screen.keysFor(d, index);
     if (keys) this.input(keys);
   }
-  private readDialog(): Dialog | null { return this.screen.dialog(this.watch.current()?.kind === 'agy'); }
+  private readDialog(): Dialog | null { return this.screen.dialog(this.watch.current()?.kind ?? 'claude'); }
   /** Esc: dismiss the dialog. */
   cancelDialog(sig: string): void { if (this.dialog?.sig === sig) this.input('\x1b'); }
 

@@ -2,6 +2,7 @@
 // Claude Code's numbered choice prompts without depending on the browser.
 import headless from '@xterm/headless';
 import serialize from '@xterm/addon-serialize';
+import type { AgentKind } from './procwatch.js';
 
 // A queued message line above the input box, and the hint that ends the list. Claude Code: "❯ text" lines,
 // then "ctrl+x ctrl+s to send now". Antigravity: "▸ text (alt+m to send immediately)".
@@ -27,7 +28,11 @@ export interface Dialog {
 /** See Screen.bottom. */
 export interface Bottom { rows: number; blank: number; foot: number; empty: boolean; hint?: string }
 
-const OPTION_1 = /^\s*❯\s*1\.\s+(\S.*)$/; // highlighted first option
+const OPTION_1 = /^\s*[❯›]\s*1\.\s+(\S.*)$/; // highlighted first option (Claude Code's ❯, Codex's ›)
+// The key hints Codex prints under a question ("Press enter to confirm or esc to cancel", "enter continue · esc back").
+const CODEX_HINT = /press enter|enter continue|enter to confirm|esc to cancel|esc back/i;
+// A line of the conversation above a Codex question (its echo of your message, a reply, a running command).
+const CODEX_CELL = /^\s*[›•▸]\s/;
 const OPTION_2 = /^\s*2\.\s+\S/;
 const OPTION_N = /^\s*(?:❯\s*)?\d+\.\s+\S/;
 const MAX_LINES_BELOW = 4;
@@ -188,12 +193,15 @@ export class Screen {
    *   ─────────────── (rule)
    *     5. Chat about this
    *   Enter to select · … · Esc to cancel
-   * `agy`: the Antigravity CLI is running instead. Its dialogs have the same shape with ">" for the
-   * cursor, sometimes no rule above, and always a "↑/↓ Navigate" line below; that line is required,
-   * because ">" also starts the echo of your own message, with the reply indented under it.
+   * `agent`: which agent is running. Antigravity's dialogs have the same shape with ">" for the cursor,
+   * sometimes no rule above, and always a "↑/↓ Navigate" line below; that line is required, because ">"
+   * also starts the echo of your own message, with the reply indented under it. Codex's have "›" for the
+   * cursor, no rule above (the question is the indented block under the last line of the conversation),
+   * and a key-hint line below ("Press enter to confirm or esc to cancel"), required for the same reason.
    */
-  dialog(agy = false): Dialog | null {
-    const C = agy ? '>' : '❯';
+  dialog(agent: AgentKind = 'claude'): Dialog | null {
+    const agy = agent === 'agy', codex = agent === 'codex';
+    const C = agy ? '>' : codex ? '›' : '❯';
     const b = this.term.buffer.active;
     const lines: string[] = [];
     for (let y = 0; y < this.term.rows; y++) lines.push((b.getLine(b.baseY + y)?.translateToString(true) ?? '').replace(/\s+$/, ''));
@@ -211,6 +219,7 @@ export class Screen {
       const l = lines[i] ?? '';
       if (l.search(/\S/) < indent) return null;
       if (agy && /↑\/↓ Navigate/.test(l)) return null; // the key hints under the options
+      if (codex && CODEX_HINT.test(l)) return null;
       const body = l.slice(indent);
       return body.match(numbered ? numberedRow : plainRow);
     };
@@ -228,10 +237,16 @@ export class Screen {
     // Header: from the rule above the block down to the first option. No rule or no text: not a dialog
     // (e.g. a numbered draft in the input box, which sits right under the box's border).
     let top = -1;
-    for (let i = first - 1; i >= Math.max(0, first - 60); i--) if (RULE.test(lines[i]!)) { top = i; break; }
-    if (top < 0 && agy) top = Math.max(-1, first - 16); // its trust question fills a cleared screen, with no rule
-    else if (top < 0) return null;
-    const head = lines.slice(top + 1, first).map((l) => l.replace(/^ /, ''));
+    if (codex) {
+      // Up over the question's indented lines and blanks, to the conversation above it.
+      top = first - 1;
+      while (top >= 0 && first - top <= 40 && !CODEX_CELL.test(lines[top]!) && (!lines[top]!.trim() || /^\s/.test(lines[top]!))) top--;
+    } else {
+      for (let i = first - 1; i >= Math.max(0, first - 60); i--) if (RULE.test(lines[i]!)) { top = i; break; }
+      if (top < 0 && agy) top = Math.max(-1, first - 16); // its trust question fills a cleared screen, with no rule
+      else if (top < 0) return null;
+    }
+    const head = lines.slice(top + 1, first).map((l) => l.replace(codex ? /^ {1,2}/ : /^ /, ''));
     const steps: Dialog['steps'] = [];
     const tabs = head.findIndex((l) => /^\s*←.*→\s*$/.test(l));
     if (tabs >= 0) {
@@ -257,7 +272,7 @@ export class Screen {
         if (!optAt(i + 1)) break; // the rule before "5. Chat about this" continues; any other ends the dialog
       } else if (!l.trim()) {
         if (!optAt(i + 1) && !(lines[i + 1] ?? '').trim()) break;
-      } else if (/Esc to cancel|Enter to (select|confirm)|↑\/↓ Navigate/.test(l)) break;
+      } else if (/Esc to cancel|Enter to (select|confirm)|↑\/↓ Navigate/.test(l) || (codex && CODEX_HINT.test(l))) break;
       else if (multi && l.trim() === 'Submit') { options.push({ n: null, label: 'Submit', desc: '', current: false, checked: null }); end = i; }
       else if (options.length && l.search(/\S/) > indent + 2) { const o = options[options.length - 1]!; o.desc = o.desc ? `${o.desc} ${l.trim()}` : l.trim(); end = i; }
       else if (wraps && options.length) { options[options.length - 1]!.label += ` ${l.trim()}`; end = i; }
@@ -267,9 +282,10 @@ export class Screen {
     // Claude Code's own input box below means this isn't a live dialog (a queued "❯ 1. …" message).
     if (lines.slice(end + 1, last + 1).some((l) => new RegExp(`^\\s*${C}(\\s|$)`).test(l))) return null;
     if (agy && !lines.slice(end + 1, last + 1).some((l) => /↑\/↓ Navigate/.test(l))) return null;
+    if (codex && !lines.slice(end + 1, last + 1).some((l) => CODEX_HINT.test(l))) return null;
     const text = head.join('\n');
     const sig = JSON.stringify([text, steps, options.map((o) => [o.n, o.label, o.checked, o.current])]);
-    return { steps, text, options, multi, sig, ...(agy ? { arrows: true } : {}) };
+    return { steps, text, options, multi, sig, ...(agy || codex ? { arrows: true } : {}) };
   }
 
   /** Keys that pick row `index` of the dialog: its digit, or arrows from the cursor plus Enter. */
