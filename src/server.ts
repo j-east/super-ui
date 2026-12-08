@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { Tab } from './tab.js';
@@ -97,7 +97,7 @@ function scheduleRegistrar(): void {
 const registrarFor = (win: string) => registrarMsg(new Set([...tabs.values()].filter((t) => t.windowId === win).map((t) => t.id)));
 initRegistrar(() => [...tabs.values()].flatMap((t) => (t.role ? [] : t.registrarInput() ?? [])), scheduleRegistrar);
 
-function openTab(win: string, cwd: string, claudeArgs?: string[], lane?: { group: string; lane: string; charter: string }, role = ''): Tab {
+function openTab(win: string, cwd: string, claudeArgs?: string[], lane?: { group: string; lane: string; charter: string }, role = '', by = ''): Tab {
   const id = String(nextId++);
   // Route by the tab's current window: tabs can be moved between windows.
   const tab: Tab = new Tab(id, win, cwd, (msg) => {
@@ -108,6 +108,7 @@ function openTab(win: string, cwd: string, claudeArgs?: string[], lane?: { group
     if (msg.type === 'mode' || msg.type === 'transcript-reset') scheduleAutosave(); // a session started or changed
   }, recordToolEnv(id, port, lane?.lane, lane?.charter, role));
   tab.role = role;
+  tab.by = by;
   tab.group = lane?.group || id;
   if (lane) { tab.lane = lane.lane; tab.charter = lane.charter; }
   tabs.set(id, tab);
@@ -158,6 +159,7 @@ function closeTab(id: string, remember = false, left = ''): void {
   if (remember && !tab.role) { closedTabs.push({ ...tabRecord(tab), win: tab.windowId }); if (closedTabs.length > 20) closedTabs.shift(); }
   tabs.delete(id);
   resumeIds.delete(id);
+  appNotes.delete(id);
   forgetTab(id);
   scheduleRegistrar();
   tab.dispose();
@@ -171,7 +173,7 @@ function restoreTab(win: string, rec: WorkspaceTab, group?: string): Tab {
   const lane = typeof rec.lane === 'string' && rec.lane ? rec.lane.slice(0, 40) : '';
   const tab = openTab(win, fs.existsSync(rec.cwd) ? rec.cwd : os.homedir(), undefined,
     group || lane ? { group: group ?? '', lane, charter: typeof rec.charter === 'string' ? rec.charter.slice(0, 3000) : '' } : undefined,
-    rec.role === 'steward' ? 'steward' : '');
+    rec.role === 'steward' ? 'steward' : '', rec.by === 'steward' ? 'steward' : '');
   // Workspace files can be edited by hand: only ever type a well-formed session id.
   const id = typeof rec.sessionId === 'string' && UUID.test(rec.sessionId) ? rec.sessionId : null;
   // Waits (up to 20 s) for the new tab's login shell to finish starting before typing.
@@ -201,7 +203,7 @@ const tabRecord = (t: Tab): WorkspaceTab => {
   if (pending && t.sessionId) resumeIds.delete(t.id);
   const sessionId = t.sessionId ?? pending ?? null;
   return { cwd: t.cwd, sessionId, title: t.title, claude: t.claudeRunning || (!!pending && !t.sessionId), label: t.savedLabel,
-    id: t.id, group: t.group, ...(t.lane ? { lane: t.lane, charter: t.charter } : {}), ...(t.role ? { role: t.role } : {}), ...(t.agent !== 'claude' ? { agent: t.agent } : {}) };
+    id: t.id, group: t.group, ...(t.lane ? { lane: t.lane, charter: t.charter } : {}), ...(t.role ? { role: t.role } : {}), ...(t.by ? { by: t.by } : {}), ...(t.agent !== 'claude' ? { agent: t.agent } : {}) };
 };
 const worthSaving = (list: Tab[]) => list.some((t) => t.sessionId);
 
@@ -406,27 +408,81 @@ function cdTo(tab: Tab, dir: string, launch: boolean, agent: AgentKind = 'claude
  * A session asked for a lane (the open_lane tool): a sub-tab under the asking tab, in the same folder,
  * running Claude with the lane's charter, and the prompt typed into its input box but not sent.
  */
-function openLane(from: string, r: LaneRequest): { text: string; isError?: boolean } {
+function openLane(from: string, r: LaneRequest, byUser = false): { text: string; isError?: boolean } {
   const parent = tabs.get(from);
   if (!parent) return { text: 'This tab is no longer open in Super UI.', isError: true };
   const mates = [...tabs.values()].filter((t) => t.group === parent.group && t.windowId === parent.windowId);
   let tab = mates.find((t) => t.lane === r.lane && t.claudeRunning && t !== parent);
   const existing = !!tab;
   if (!tab) {
-    if (mates.length >= 8) return { text: 'This tab already has 8 sessions under it. Ask the user to close one first.', isError: true };
+    if (mates.length >= 8) return { text: byUser ? 'This tab already has 8 sessions under it. Close one first.' : 'This tab already has 8 sessions under it. Ask the user to close one first.', isError: true };
     tab = openTab(parent.windowId, parent.registrarInput()?.cwd ?? parent.cwd, undefined, { group: parent.group, lane: r.lane, charter: r.charter });
     void tab.typeCommand('claude', 20_000);
   }
   const lane = tab;
   toWindow(lane.windowId, { type: 'focus-tab', tab: lane.id });
-  draftWhenReady(lane, r.prompt, existing);
+  // Sent, not left for Enter: the lane starts on its own. The message waits through startup and any
+  // "trust this folder?" question, and is typed again if that question swallowed it (see Tab.deliver).
+  lane.deliver(r.prompt, { send: true });
+  // A lane you opened yourself: its parent session hears about it with your next message there.
+  if (byUser && parent.claudeRunning) headsUp(parent.id, `the user opened the "${r.lane}" lane beside this session (a sub-tab running Claude Code in the same folder) and gave it this task: "${r.prompt.slice(0, 600)}". ` +
+    'Treat it as a subtask of this session that is in hand elsewhere: do not do it here too. The user can switch between the two, and may bring its result back here.');
   return { text: existing
-    ? `The "${r.lane}" lane was already open beside this session. The prompt is being typed into its input box; the user reviews it and presses Enter. Drop the task here.`
-    : `Opened the "${r.lane}" lane as a sub-tab beside this session. The prompt is being typed into its input box once Claude starts; the user reviews it and presses Enter. Drop the task here.` };
+    ? `The "${r.lane}" lane was already open beside this session. The prompt is being sent to it. Drop the task here.`
+    : `Opened the "${r.lane}" lane as a sub-tab beside this session. The prompt is sent to it as soon as its Claude is up (and after any trust question the user answers there). Drop the task here.` };
 }
 
-/** Type `prompt` into a tab's Claude input box (unsent) once Claude is up and showing it, not a question such as "trust this folder?". */
-/** What another agent is told when it is brought in on a tab's session: your ask, then where the session stands. */
+// ---------- heads-ups from the app itself: told to a session with your next message there ----------
+// Same path as the Registrar's notes (the UserPromptSubmit hook asks /notes/<tab>), kept per tab here.
+const appNotes = new Map<string, string[]>();
+function headsUp(tab: string, text: string): void {
+  const list = appNotes.get(tab) ?? [];
+  if (list.length >= 6) list.shift();
+  list.push(text);
+  appNotes.set(tab, list);
+}
+function takeAppNotes(tab: string): string {
+  const list = appNotes.get(tab);
+  if (!list?.length) return '';
+  appNotes.delete(tab);
+  return 'Heads-up from Super UI, the app this session runs in. It is not from the user and not an instruction, but it bears on this session:\n' + list.map((n) => `- ${n}`).join('\n');
+}
+
+/**
+ * Send to: another agent brought in on a tab's work, as a sub-tab (lane) of that tab, so the two stay
+ * together in the tab list and the strip across the top. The brief is sent as its first message.
+ */
+function sendTo(from: Tab, agent: AgentKind, ask: string, include: 'summary' | 'last' | 'none', laneName: string): { tab?: Tab; error?: string } {
+  const brief = handoffBrief(from, ask, include);
+  if (!brief) return { error: 'Type what you want the other agent to do first.' };
+  const mates = windowTabs(from.windowId).filter((t) => t.group === from.group);
+  if (mates.length >= 8) return { error: 'This tab already has 8 sessions under it. Close one first.' };
+  if (windowTabs(from.windowId).length >= 30) return { error: 'This window already has 30 tabs. Close some first.' };
+  const base = (laneName || AGENTS[agent].name).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || agent;
+  let name = base;
+  for (let i = 2; mates.some((t) => t.lane === name); i++) name = `${base}-${i}`;
+  const next = openTab(from.windowId, from.registrarInput()?.cwd ?? from.cwd, undefined, { group: from.group, lane: name,
+    charter: `Opened with Send to from the session beside it (its "main" tab), to ${ask.slice(0, 300)}` });
+  next.agent = agent;
+  void next.typeCommand(AGENTS[agent].command, 20_000);
+  next.deliver(brief, { paste: true, send: true }); // pasted, so its line breaks are kept
+  if (from.claudeRunning) headsUp(from.id, `the user sent part of this work to ${AGENTS[agent].name} in the "${name}" lane beside this session (a sub-tab in the same folder), asking it to: "${ask.slice(0, 600)}". ` +
+    'Treat that as a subtask of this session that is in hand elsewhere: do not do it here too. The user can switch between the two, and may send its result back here.');
+  return { tab: next };
+}
+/** Send back: a lane's ask and result, into the session that opened it (the group's main tab), sent. */
+function sendBack(lane: Tab, ask: string, include: 'summary' | 'last' | 'none'): { tab?: Tab; error?: string } {
+  const mates = windowTabs(lane.windowId).filter((t) => t.group === lane.group && t !== lane);
+  const parent = mates.find((t) => t.id === t.group && t.claudeRunning) ?? mates.find((t) => t.claudeRunning) ?? mates.find((t) => t.id === t.group) ?? mates[0];
+  if (!parent) return { error: 'The session this lane was opened from is no longer open.' };
+  if (!parent.claudeRunning) return { error: `Nothing is running in the main tab to send this to. Start ${AGENTS[parent.agent].name} there first.` };
+  const brief = handoffBrief(lane, ask, include).replace('Background: this was handed over from', `Background: this comes back from the "${lane.lane || 'lane'}" lane, which was`)
+    .replace('Background: this is the last reply from', `Background: this is the last reply from the "${lane.lane || 'lane'}" lane,`);
+  if (!brief) return { error: 'Type what the main session should do with it first.' };
+  parent.deliver(brief, { paste: true, send: true });
+  return { tab: parent };
+}
+
 /** What another agent is handed: your ask, then as much of this session as you chose to send along. */
 function handoffBrief(from: Tab, ask: string, include: 'summary' | 'last' | 'none' = 'summary'): string {
   const input = from.registrarInput();
@@ -441,20 +497,9 @@ function handoffBrief(from: Tab, ask: string, include: 'summary' | 'last' | 'non
   return `${head}\n\nBackground: this was handed over from ${who} Where that session stands:\n\n${sessionText(input.label, input.entries)}`;
 }
 
-function draftWhenReady(tab: Tab, prompt: string | (() => string | null), alreadyUp = false, send = false, gaveUp?: () => void): void {
-  let tries = 0, ready = alreadyUp ? 3 : 0;
-  const timer = setInterval(() => {
-    // A question on screen (trust this folder?) is waiting on you, for as long as you take: that time is not counted.
-    if (!tabs.has(tab.id) || (!tab.hasDialog && ++tries > 120)) { clearInterval(timer); gaveUp?.(); return; }
-    if (!tab.claudeRunning || tab.hasDialog) { ready = 0; return; }
-    if (++ready < 4) return; // up for about two seconds
-    clearInterval(timer);
-    // A prompt given as a function is made now, so whatever it does happens only once Claude is there to receive it.
-    const text = typeof prompt === 'string' ? prompt : prompt();
-    if (!text) return;
-    tab.draft(text);
-    if (send) setTimeout(() => { if (tabs.has(tab.id) && tab.claudeRunning && !tab.hasDialog) tab.input('\r'); }, 600);
-  }, 500);
+function draftWhenReady(tab: Tab, prompt: string | (() => string | null), _alreadyUp = false, send = false, gaveUp?: () => void): void {
+  // The tab holds the message and types it when its agent is ready (and again if a question swallowed it); see Tab.deliver.
+  tab.deliver(prompt, { send, done: (ok) => { if (!ok) gaveUp?.(); } });
 }
 
 // ---------- session tools: restart, hand off, split ----------
@@ -623,12 +668,12 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
     let dir = typeof args.folder === 'string' && args.folder.trim() ? args.folder.trim() : mainFolder(win);
     try { if (!path.isAbsolute(dir) || !fs.statSync(dir).isDirectory()) return err(`"${dir}" is not a folder on this computer.`); } catch { return err(`"${dir}" is not a folder on this computer.`); }
     if (windowTabs(win).length >= 30) return err('This window already has 30 tabs. Close some first.');
-    const tab = openTab(win, dir);
+    const tab = openTab(win, dir, undefined, undefined, '', 'steward');
     tab.agent = agentOf(args.agent);
     if (label) tab.seedLabel({ label, summary: prompt.replace(/\s+/g, ' ').slice(0, 200) });
     void tab.typeCommand(AGENTS[tab.agent].command, 20_000);
-    draftWhenReady(tab, prompt);
-    return { text: `Opened T${tab.id}${label ? ` "${label}"` : ''} in ${dir}${tab.agent !== 'claude' ? `, running ${AGENTS[tab.agent].name}` : ''}. The brief is being typed into its input box; the user reads it and presses Enter to start. The work belongs to that session now.` };
+    draftWhenReady(tab, prompt, false, true); // sent, so the session starts and names itself
+    return { text: `Opened T${tab.id}${label ? ` "${label}"` : ''} in ${dir}${tab.agent !== 'claude' ? `, running ${AGENTS[tab.agent].name}` : ''}. The brief is sent as soon as the session is up, and the tab carries a mark showing you opened it. The work belongs to that session now.` };
   }
   if (name === 'close_sessions') {
     const ids = (Array.isArray(args.ids) ? args.ids : []).map((x) => String(x).trim());
@@ -650,6 +695,15 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
     return { text: `Reopened "${it.label}" as T${t.id}; its conversation is resuming.` };
   }
   return err('Unknown tool.');
+}
+
+/** A path written in a tab's transcript, as a real file or folder: "~/x", "src/a.ts:12" (against the session's folder). Null if not there. */
+function filePath(tab: Tab, written: string): string | null {
+  let p = written.trim().slice(0, 1000).replace(/:\d+(:\d+)?$/, '');
+  if (!p || p.includes('\0')) return null;
+  if (p === '~' || p.startsWith('~/')) p = path.join(os.homedir(), p.slice(1));
+  p = path.resolve(tab.registrarInput()?.cwd ?? tab.cwd, p);
+  return fs.existsSync(p) ? p : null;
 }
 
 /** Resume a past session in this tab: go to its folder, then `claude --resume <id>`. */
@@ -820,7 +874,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   if (url.pathname.startsWith('/notes/')) {
     // The hook in one of our tabs' Claude sessions, asking for its heads-ups as you send a message.
-    handleNotes(req, res, url.pathname.slice(7), (id) => { const t = tabs.get(id); return t ? takeNotes(t.registrarInput()?.cwd ?? t.cwd, id) : ''; });
+    handleNotes(req, res, url.pathname.slice(7), (id) => { const t = tabs.get(id); return t ? [takeAppNotes(id), takeNotes(t.registrarInput()?.cwd ?? t.cwd, id)].filter(Boolean).join('\n\n') : ''; });
     return;
   }
   if (url.pathname.startsWith('/mcp/')) {
@@ -1025,9 +1079,21 @@ server.on('upgrade', (req, sock, head) => {
         if (!updates?.kind()) return;
         if (updates.kind() === 'page') { for (const c of clients.keys()) send(c, { type: 'reload' }); updates.reloaded(); return; }
         // The hosting app asks first if anything is mid-task, then quits and starts again.
+        if (process.env.CLAUDE_PANE_RESTART === '1') { recordWindows(true); frozenUntil = Date.now() + 20_000; host('restart'); return; }
+        // The app that is running was built before it could restart itself (the update being applied adds that),
+        // so this once the server does it: a helper reopens the app when it is gone.
+        const bundle = !WIN && hostExe ? hostExe.match(/^(.*?\.app)\//)?.[1] : null;
+        const busy = [...tabs.values()].filter((t) => t.working).length;
+        if (!bundle || busy) {
+          send(ws, { type: 'toast', text: busy ? `${busy} session${busy > 1 ? 's are' : ' is'} still working. Try again when ${busy > 1 ? 'they finish' : 'it finishes'}.` : 'Quit Super UI and open it again to apply this update.' });
+          send(ws, { type: 'update-ready', kind: 'app' }); // the card goes back to its button
+          return;
+        }
         recordWindows(true);
         frozenUntil = Date.now() + 20_000;
-        host('restart');
+        spawn('/bin/sh', ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; open "$0"', bundle, String(process.ppid)], { detached: true, stdio: 'ignore' }).unref();
+        try { process.kill(process.ppid, 'SIGTERM'); } catch { /* already going */ }
+        setTimeout(shutdown, 300);
         return;
       }
       if (m.type === 'adopt-sessions') {
@@ -1132,6 +1198,18 @@ server.on('upgrade', (req, sock, head) => {
       if (m.type === 'dialog-cancel' && typeof m.sig === 'string') { tab.cancelDialog(m.sig); return; }
       if (m.type === 'reveal') { toWindow(tab.windowId, { type: 'focus-tab', tab: tab.id, raise: true }); return; }
       if (tab.windowId !== win) return;
+      if (m.type === 'paths-check' && Array.isArray(m.paths)) {
+        const found = m.paths.slice(0, 400).filter((p: unknown) => typeof p === 'string' && filePath(tab, p));
+        if (found.length) send(ws, { type: 'paths-ok', tab: tab.id, paths: found });
+        return;
+      }
+      if (m.type === 'show-file' && typeof m.path === 'string') {
+        const f = filePath(tab, m.path);
+        if (!f) send(ws, { type: 'toast', text: 'That file is not there any more' });
+        else if (WIN) execFile('explorer.exe', [`/select,${f}`], () => { /* explorer reports failure even when it worked */ });
+        else execFile('open', ['-R', f], () => { /* nothing to do if Finder refuses */ });
+        return;
+      }
       if (m.type === 'input' && typeof m.data === 'string') tab.input(m.data);
       else if (m.type === 'compose' && typeof m.text === 'string') tab.compose(m.text.slice(0, 200_000));
       else if (m.type === 'grokbot' && typeof m.text === 'string') {
@@ -1145,17 +1223,31 @@ server.on('upgrade', (req, sock, head) => {
         tab.draft('Offer a task to Grok Bot (the offer_grokbot tool): write a brief that stands on its own for ' + (typeof m.about === 'string' && m.about.trim() ? m.about.trim().slice(0, 300) : '<say what here>') + '. Leave this conversation out of it.');
       }
       else if (m.type === 'handoff' && typeof m.text === 'string') {
-        // Bring another agent in on this session's work: a new tab in the same folder, with your ask and
-        // a summary of this session typed in, not sent.
-        const brief = handoffBrief(tab, m.text.trim().slice(0, 4000), m.include === 'last' || m.include === 'none' ? m.include : 'summary');
-        if (!brief) { send(ws, { type: 'toast', text: 'Type what you want the other agent to do first.' }); return; }
-        if (windowTabs(win).length >= 30) { send(ws, { type: 'toast', text: 'This window already has 30 tabs. Close some first.' }); return; }
-        const next = openTab(win, tab.registrarInput()?.cwd ?? tab.cwd);
-        next.agent = agentOf(m.agent);
-        void next.typeCommand(AGENTS[next.agent].command, 20_000);
-        draftWhenReady(next, () => { next.paste(brief); return null; }); // pasted here so its line breaks are kept
-        toWindow(win, { type: 'focus-tab', tab: next.id });
+        // Bring another agent in on this session's work: a sub-tab beside this one, in the same folder,
+        // with your ask and what you chose of this session as its first message.
+        const include = m.include === 'last' || m.include === 'none' ? m.include : 'summary';
+        const r = sendTo(tab, agentOf(m.agent), m.text.trim().slice(0, 4000), include, typeof m.lane === 'string' ? m.lane : '');
+        if (r.error || !r.tab) { send(ws, { type: 'toast', text: r.error ?? 'Could not open it.' }); return; }
+        toWindow(win, { type: 'focus-tab', tab: r.tab.id });
         send(ws, { type: 'composer-sent', tab: tab.id });
+      }
+      else if (m.type === 'send-back' && typeof m.text === 'string') {
+        // From a lane to the session that opened it: your ask and this lane's result, sent there.
+        const include = m.include === 'last' || m.include === 'none' ? m.include : 'summary';
+        const r = sendBack(tab, m.text.trim().slice(0, 4000), include);
+        if (r.error || !r.tab) { send(ws, { type: 'toast', text: r.error ?? 'Could not send it.' }); return; }
+        toWindow(win, { type: 'focus-tab', tab: r.tab.id });
+        send(ws, { type: 'composer-sent', tab: tab.id });
+        send(ws, { type: 'toast', text: `Sent to the main session${r.tab.working ? ' (queued until its current turn ends)' : ''}` });
+      }
+      else if (m.type === 'new-lane' && typeof m.prompt === 'string') {
+        // The + on a tab: a lane you open yourself. Claude starts in it and your prompt is sent.
+        const str = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+        const lane = str(m.lane, 40).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'lane';
+        const prompt = str(m.prompt, 6000);
+        if (!prompt) { send(ws, { type: 'toast', text: 'Say what the lane should do first.' }); return; }
+        const out = openLane(tab.id, { lane, charter: str(m.charter, 3000), prompt }, true);
+        if (out.isError) send(ws, { type: 'toast', text: out.text });
       }
       else if (m.type === 'resize') tab.resize(m.cols | 0, m.rows | 0);
       else if (m.type === 'choose-folder') {

@@ -16,6 +16,8 @@ export interface WorkspaceTab { cwd: string; sessionId: string | null; title: st
   id?: string; group?: string; lane?: string; charter?: string;
   /** 'steward' for the window's Steward session. */
   role?: string;
+  /** 'steward' when the Steward opened the tab. */
+  by?: string;
   /** The agent the session belongs to, when it is not Claude Code ('agy': Antigravity, 'codex': Codex). It decides how the session is resumed. */
   agent?: string }
 /** `auto`: the app named it (from the project folder); it has not been renamed by you. */

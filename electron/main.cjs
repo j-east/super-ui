@@ -41,7 +41,7 @@ function startServer() {
 
   child = spawn(process.execPath, [SERVER], {
     cwd: os.homedir(),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLAUDE_PANE_APP: '1', CLAUDE_PANE_HOST: 'electron', CLAUDE_PANE_T0: String(Date.now() / 1000) },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLAUDE_PANE_APP: '1', CLAUDE_PANE_RESTART: '1', CLAUDE_PANE_HOST: 'electron', CLAUDE_PANE_T0: String(Date.now() / 1000) },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });

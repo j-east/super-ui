@@ -5,6 +5,9 @@ const MIN_CLAUDE_ROWS = 30;
 const RUN_MAX = 4; // more tool calls than this in a row collapse into a scrolling box
 
 DOMPurify.addHook('afterSanitizeAttributes', (n) => { if (n.tagName === 'A') { n.target = '_blank'; n.rel = 'noopener'; } });
+// Inline code that reads like a file path: "src/a.ts", "~/x/y", "notes.md:12". The server says which ones exist.
+const PATHISH = /^(?:~|\.{1,2})?\/?[\w.@+~()\[\] -]+(?:\/[\w.@+~()\[\] -]*)*(?::\d+(?::\d+)?)?$/;
+const pathish = (s) => s.length < 300 && PATHISH.test(s) && (s.includes('/') || (!s.includes(' ') && /\.[A-Za-z]\w{0,5}(?::\d+)*$/.test(s)));
 const md = (text) => DOMPurify.sanitize(marked.parse(text, { gfm: true }));
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -61,6 +64,34 @@ import { dialogCard } from './dialogcard.js';
 import { welcomeEl } from './welcome.js';
 
 export class TabView {
+  /** File paths in a rendered message become clickable (shown in Finder) once the server confirms they exist. */
+  markPaths(n) {
+    this.paths ??= new Map(); this.askPaths ??= new Set();
+    const mark = (x, p) => {
+      x.dataset.path = p;
+      if (this.paths.get(p)) x.classList.add('path');
+      else if (!this.paths.has(p)) this.askPaths.add(p);
+    };
+    for (const c of n.querySelectorAll(':not(pre) > code')) { const p = c.textContent.trim(); if (pathish(p) && !c.closest('a')) mark(c, p); }
+    for (const a of n.querySelectorAll('a[href]')) {
+      const h = a.getAttribute('href');
+      if (/^[a-z][a-z0-9+.-]*:/i.test(h) && !/^file:/i.test(h) || h.startsWith('#')) continue;
+      let p = h.replace(/^file:\/\//i, '').replace(/[?#].*$/, '');
+      try { p = decodeURIComponent(p); } catch { /* as written */ }
+      mark(a, p);
+    }
+    if (!this.askPaths.size || this.pathTimer) return;
+    this.pathTimer = setTimeout(() => {
+      this.pathTimer = null;
+      const paths = [...this.askPaths].slice(0, 400); this.askPaths.clear();
+      for (const p of paths) this.paths.set(p, false);
+      this.send({ type: 'paths-check', paths });
+    }, 80);
+  }
+  pathsFound(found) {
+    for (const p of found) this.paths?.set(p, true);
+    for (const x of this.logInner.querySelectorAll('[data-path]')) if (this.paths?.get(x.dataset.path)) x.classList.add('path');
+  }
   /** `pane`: where it starts out mounted (hidden); `mount()` moves it to another pane of a split. */
   constructor(id, { send, theme, home, screen, pane }) {
     this.id = id;
@@ -83,6 +114,13 @@ export class TabView {
     this.dialogEl.hidden = true;
     this.dialog = null;
     this.logEl.append(this.logInner, this.queueEl, this.dialogEl);
+    this.logInner.addEventListener('click', (e) => {
+      const x = e.target.closest?.('[data-path]');
+      if (!x) return;
+      if (x.tagName === 'A') e.preventDefault(); // a link to a file is not a page to open
+      else if (!x.classList.contains('path') || String(getSelection())) return;
+      this.send({ type: 'show-file', path: x.dataset.path });
+    });
     // Scrolling up unpins; reaching the bottom again re-pins. Only an upward move counts as leaving,
     // so our own smooth scrolls (and content growing under you) never unpin by accident.
     let lastTop = 0;
@@ -127,8 +165,19 @@ export class TabView {
     if (this.pane === pane) return;
     this.pane = pane;
     pane.transcriptEl.append(this.logEl, this.jumpEl);
-    pane.termEl.append(this.host, this.composerEl ?? '');
+    pane.termEl.append(this.host, this.composerEl ?? '', this.pendingEl ?? '');
   }
+
+  /** The app is holding a message for this tab (shown until it is in), or nothing (null). */
+  setPending(text) {
+    this.pending = text ?? null;
+    if (!this.pendingEl) return;
+    this.pendingEl.hidden = this.pending === null;
+    this.pendingEl.textContent = this.pending === null ? '' : `⏳ Waiting to send: ${(this.pending || 'a message').replace(/\s+/g, ' ').slice(0, 140)}`;
+    this.pendingEl.title = this.pending ? `${this.pending}\n\nGoes into the input box once ${this.agentName} is up and asking nothing. A trust question is waited for; a message it swallows is typed again.` : '';
+  }
+  /** This tab is a lane whose main session is still open: its Send to menu offers a way back. */
+  setLaneBack(on) { this.composerEl?.classList.toggle('is-lane', !!on); }
 
   // ---------- text box ----------
   // An ordinary text box that stands in for the agent's own input box while that one is empty: click to
@@ -163,6 +212,9 @@ export class TabView {
     item('', '✳ Claude…', what, handoff('claude', 'Claude'));
     item('if-agy', '◆ Antigravity…', what, handoff('agy', 'Antigravity'));
     item('if-codex', '⬡ Codex (experimental)…', what, handoff('codex', 'Codex'));
+    // A lane: back to the session that opened it, with this lane's result.
+    item('if-lane', '↩ Back to the main session…', 'Send what this lane came back with to the session that opened it (the "main" tab beside this one), with your note on what to do with it.',
+      () => document.dispatchEvent(new CustomEvent('send-to', { detail: { view: this, back: true, name: 'main session', text: t.value } })));
     item('if-grokbot', '⚡ Grok Bot…', 'For work that should repeat, run on a schedule or carry on without this computer. Opens a form: pick the bot and write a short brief. None of this session goes along.',
       () => document.dispatchEvent(new CustomEvent('grokbot-form', { detail: { view: this, text: t.value } })));
     b.addEventListener('click', (e) => {
@@ -178,7 +230,10 @@ export class TabView {
     document.addEventListener('click', () => { menu.hidden = true; });
     g.append(b, menu);
     this.composerEl.append(t, g);
-    this.pane?.termEl.append(this.composerEl);
+    // A message the app is holding for this tab (a lane's task, a hand-off) until its agent is up and asking nothing.
+    this.pendingEl = el('div', 'pending-note');
+    this.pendingEl.hidden = true;
+    this.pane?.termEl.append(this.composerEl, this.pendingEl);
     t.addEventListener('input', () => this.sizeComposer());
     t.addEventListener('keydown', (e) => this.composerKey(e));
   }
@@ -597,6 +652,7 @@ export class TabView {
         n.innerHTML = md(e.text);
         n.querySelectorAll('pre code').forEach(highlight);
         n.querySelectorAll('pre').forEach(copyable);
+        this.markPaths(n);
         return n;
       }
       case 'thinking': {

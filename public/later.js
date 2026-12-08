@@ -104,18 +104,19 @@ export function initLater({ send, box, claudeTabs, tidyBtn }) {
       list.append(row);
       if (expanded !== it.id) continue;
       const card = h('div', 'later-card');
-      card.append(h('p', null, it.outcome || it.summary || (it.digested === false ? 'The digest is being written…' : 'No digest for this one.')));
-      if (loose.length) {
-        const ul = h('ul');
-        for (const l of loose) ul.append(h('li', null, l));
-        card.append(h('div', 'later-h', 'Loose ends'), ul);
-      } else if (it.left) card.append(h('div', 'later-h', 'Left open'), h('p', null, it.left));
+      // Actions first: click the item, then act, without scrolling past the digest.
       const acts = h('div', 'later-acts');
       const re = h('button', null, 'Reopen'); re.title = 'Back as a tab, with the conversation resumed';
       re.onclick = () => send({ type: 'later-open', id: it.id });
       const done = h('button', null, 'Dismiss'); done.onclick = () => send({ type: 'later-done', id: it.id });
       acts.append(re, done);
       card.append(acts);
+      card.append(h('p', null, it.outcome || it.summary || (it.digested === false ? 'The digest is being written…' : 'No digest for this one.')));
+      if (loose.length) {
+        const ul = h('ul');
+        for (const l of loose) ul.append(h('li', null, l));
+        card.append(h('div', 'later-h', 'Loose ends'), ul);
+      } else if (it.left) card.append(h('div', 'later-h', 'Left open'), h('p', null, it.left));
       list.append(card);
     }
     if (items.some((it) => it.digested !== false)) list.append(sched);

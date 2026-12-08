@@ -25,6 +25,26 @@ const LUNATIC_QUIET = 800;     // screen must be still this long before auto-ans
 const LUNATIC_USER_IDLE = 3000; // ...and you must not have typed for this long
 const ECHO_MS = 350;           // output this soon after a keypress/resize is echo/redraw, not work
 const LIVE_EVERY = 400;        // live preview refresh while working
+const PENDING_LIFE = 10 * 60_000; // a message waits this long for its agent to come up before it is handed back to you
+const PENDING_SETTLE = 1500;      // the screen must be still this long before a waiting message is typed
+const PENDING_CONFIRM = 8000;     // a sent message should be in the conversation log within this long
+
+/**
+ * A message on its way into the agent's input box (see Tab.deliver): typed only when the agent is up and
+ * asking nothing, and typed again if a question (trust this folder?) swallowed it on the way in.
+ */
+interface Pending {
+  text: string | (() => string | null);
+  send: boolean;      // press Enter after typing it
+  paste: boolean;     // bracketed paste, so line breaks stay (else typed on one line)
+  since: number;      // when it was handed in
+  readyAt: number;    // when the agent was first seen ready for it (0: not yet)
+  typedAt: number;    // when it was last typed (0: not typed, or to be typed again)
+  key: string;        // how it is recognised in the conversation log
+  heardBefore: number;
+  tries: number;
+  done?: (ok: boolean) => void;
+}
 
 /**
  * Text made safe to paste into an agent: line breaks as \n, and no control characters. Session text is
@@ -63,6 +83,7 @@ export class Tab {
   /** The lane this tab runs, if a session opened it as one; `charter` is that lane's scope, told to Claude at launch. */
   lane = '';
   charter = '';
+  private pending: Pending | null = null; // a message waiting to go into the agent's input box
   private dialog: Dialog | null = null; // the question Claude Code is showing, if any
   private dialogAt = -1;
   private dialogChecked = 0;
@@ -148,8 +169,8 @@ export class Tab {
   snapshot(): Record<string, unknown> {
     const snap = this.follower?.snapshot();
     return { type: 'tab-open', screen: this.screen.snapshot(), file: snap?.file ? path.basename(snap.file) : null,
-      entries: snap?.entries ?? [], queue: this.agent === 'agy' ? this.screenQueue : snap?.queue ?? [], lunatic: this.lunatic, busy: this.busy, snap: this.snap, label: this.label, dialog: this.dialog,
-      group: this.group || this.id, lane: this.lane, role: this.role, ...this.modeFields() };
+      entries: snap?.entries ?? [], queue: this.agent === 'agy' ? this.screenQueue : snap?.queue ?? [], lunatic: this.lunatic, busy: this.busy, snap: this.snap, label: this.label, dialog: this.dialog, pending: this.pendingText,
+      group: this.group || this.id, lane: this.lane, role: this.role, by: this.by, ...this.modeFields() };
   }
 
   input(data: string): void {
@@ -312,6 +333,8 @@ export class Tab {
   }
   /** 'steward' for the window's Steward session (see steward.ts); '' for an ordinary tab. */
   role = '';
+  /** 'steward' when the Steward opened this tab (shown as a mark on it); '' when you did. */
+  by = '';
   /** What Clean up reads to judge whether this tab can be closed. Null for a plain shell. */
   cleanupInput(): { tab: string; label: string; cwd: string; state: 'working' | 'waiting' | 'idle'; idleMin: number; entries: Entry[] } | null {
     const c = this.watch.current();
@@ -345,6 +368,65 @@ export class Tab {
   /** Put text in Claude's input box without sending it (you read it and press Enter). */
   draft(text: string): void { if (this.watch.current()) this.input(text.replace(/[\r\n]+/g, ' ')); }
 
+  /**
+   * Put `text` into the agent's input box once the agent is up and asking nothing, and press Enter if
+   * `send`. This is how a lane gets its first message, a hand-off its brief, a restart its `then`: the
+   * message is held here, not typed blind. Startup time and any question on screen (trust this folder?)
+   * do not count against it; a message that a question swallowed is typed again once the question is gone;
+   * one that cannot be delivered within ten minutes is handed back (`pending-lost`) so it is not lost.
+   * `text` as a function is made only when the agent is there to receive it; null from it means nothing to type.
+   * A new message replaces one still waiting.
+   */
+  deliver(text: string | (() => string | null), o: { send?: boolean; paste?: boolean; done?: (ok: boolean) => void } = {}): void {
+    this.pending?.done?.(false);
+    this.pending = { text, send: !!o.send, paste: !!o.paste, since: Date.now(), readyAt: 0, typedAt: 0, key: '', heardBefore: 0, tries: 0, done: o.done };
+    this.emit({ type: 'pending', text: typeof text === 'string' ? text.slice(0, 200) : '', send: !!o.send });
+  }
+  /** What is waiting to go into this tab's input box, if anything (for the page, and for a tab being reopened). */
+  get pendingText(): string | null { const p = this.pending; return p ? (typeof p.text === 'string' ? p.text : '') : null; }
+  private finishPending(ok: boolean): void {
+    const p = this.pending;
+    if (!p) return;
+    this.pending = null;
+    this.emit({ type: 'pending', text: null });
+    if (!ok) this.emit({ type: 'pending-lost', text: typeof p.text === 'string' ? p.text : '' });
+    p.done?.(ok);
+  }
+  private deliverTick(now: number, claude: boolean, quietFor: number): void {
+    const p = this.pending;
+    if (!p) return;
+    // A question on screen is waiting on you, for as long as you take: that time is not counted.
+    if (!this.dialog && now - p.since > PENDING_LIFE + (p.typedAt ? PENDING_CONFIRM : 0)) { this.finishPending(false); return; }
+    if (!claude || this.dialog) {
+      // Not up, or asking something. Anything typed but not yet heard is taken as lost: it goes in again after.
+      if (p.typedAt && (!p.send || this.heard(p.key) <= p.heardBefore)) p.typedAt = 0;
+      p.readyAt = 0;
+      return;
+    }
+    if (p.typedAt) {
+      if (!p.send) { if (now - p.typedAt >= PENDING_SETTLE) this.finishPending(true); return; } // a draft: it sits in the box for you
+      if (this.heard(p.key) > p.heardBefore) { this.finishPending(true); return; } // in the conversation log
+      // Being worked on (an agent whose log does not carry your message). Not right after typing: output then may be a question coming up.
+      if (this.busy && now - p.typedAt >= 2000) { this.finishPending(true); return; }
+      if (now - p.typedAt < PENDING_CONFIRM) return;
+      // Not heard, agent idle: an empty box means it was swallowed (a question came and went). Type it again, up to three times.
+      if (this.snap.empty && p.tries < 3) { p.typedAt = 0; return; }
+      if (now - p.typedAt > 60_000) this.finishPending(!this.snap.empty); // it is in the box for you to send, or gone
+      return;
+    }
+    if (quietFor < PENDING_SETTLE) return; // still drawing (startup banner, a redraw)
+    p.readyAt ||= now;
+    // The box holds something (your own typing, an earlier draft): wait for it to clear, a while.
+    if (this.snap.rows && !this.snap.empty && now - p.readyAt < 30_000) return;
+    const text = typeof p.text === 'string' ? p.text : p.text();
+    if (!text) { this.finishPending(true); return; }
+    p.key = pasteable(text).split('\n')[0]!.trim().slice(0, 80);
+    p.heardBefore = this.heard(p.key);
+    p.typedAt = now; p.tries++;
+    if (p.paste) this.paste(text); else this.draft(text);
+    if (p.send) setTimeout(() => { if (!this.disposed && this.pending === p && this.watch.current() && !this.dialog) this.input('\r'); }, 600 + Math.min(500, text.length / 10));
+  }
+
   private setLabel(l: Label | null): void {
     if (JSON.stringify(l) === JSON.stringify(this.label)) return;
     this.label = l;
@@ -367,6 +449,7 @@ export class Tab {
    */
   dispose(quitting = false): void {
     this.disposed = true;
+    this.pending?.done?.(false); this.pending = null;
     clearInterval(this.timer);
     this.watch.stop();
     this.follower?.stop();
@@ -440,6 +523,7 @@ export class Tab {
       if (claude && this.watch.current()!.cwd === this.trustAsked) rememberTrust(this.trustAsked);
       this.trustAsked = ''; this.trustGoneAt = 0;
     }
+    this.deliverTick(now, claude, quietFor);
     if (!claude) { if (this.screenQueue.length) { this.screenQueue = []; this.emit({ type: 'queue', items: [] }); } this.snap = { rows: 0, blank: 0, foot: 0, empty: false }; this.busyStart = 0; this.pendingIdle = false; this.setLive(''); return; }
 
     if (busy && !this.busyStart) this.busyStart = now;

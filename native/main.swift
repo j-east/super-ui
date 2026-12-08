@@ -30,6 +30,7 @@ final class Server {
     proc.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
     var env = ProcessInfo.processInfo.environment
     env["CLAUDE_PANE_APP"] = "1"
+    env["CLAUDE_PANE_RESTART"] = "1" // this app answers "[host] restart"
     env["CLAUDE_PANE_T0"] = String(Date().timeIntervalSince1970)
     if env["SHELL"] == nil { env["SHELL"] = "/bin/zsh" }
     proc.environment = env

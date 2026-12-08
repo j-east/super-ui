@@ -109,13 +109,28 @@ record tool's token; whatever comes back, Claude Code attaches to your message a
 A tab has a `group` (its own id by default). Tabs that share a group are one row in the list on the
 left, and the strip across the top lists them. A lane is a tab opened into another tab's group.
 
-Sessions open lanes with a second tool on the record tool's endpoint, `open_lane {lane, charter, prompt}`:
+Sessions open lanes with a second tool on the record tool's endpoint, `open_lane {lane, charter, prompt}`;
+you open one with the + on a tab row or on the strip (the page sends `new-lane`), which goes through the
+same `openLane`:
 
 - The server opens a tab in the asking tab's group and folder and types `claude`.
 - The charter reaches the lane in its launch note (`CLAUDE_PANE_NOTE`), next to the note about the tools.
-- When Claude is up and showing no dialog, the prompt is typed into its input box. It is never sent.
-- Asking for a lane that is already open under that tab types the prompt into the existing one.
+- The prompt is handed to `Tab.deliver`, which types it once Claude is up, the screen has settled and no
+  dialog is showing, then presses Enter. Startup time and a dialog on screen do not count against it; a
+  message typed and then not found in the conversation log (a trust question swallowed it) is typed again,
+  up to three times; one that cannot be delivered in ten minutes comes back to the page as `pending-lost`
+  and lands in the tab's text box. The page shows a "Waiting to send" note while it is held. Hand-offs,
+  restarts (`then`) and the Steward's tray use the same path.
+- Asking for a lane that is already open under that tab sends the prompt to the existing one.
+- A lane you opened yourself is told to its parent as a heads-up (`headsUp` in server.ts, on the same
+  `/notes/<tab>` hook the Registrar's notes use), with your next message there.
 - Unlike `check_record`, `open_lane` is not pre-approved: Claude Code asks you the first time.
+
+**Send to** (`sendTo` in server.ts) opens the other agent as a lane of the sending tab, named after the
+ask (`review`, `second-opinion`, `carry-on`, else the agent), sends it the brief, and gives the parent the
+same heads-up. From a lane, the Send to menu offers "Back to the main session" (`send-back`): the lane's
+ask and what you chose of its conversation go into the group's main tab as a message, and that tab is
+focused. In the tab list, clicking a row activates the main session; each lane under it has its own row.
 
 Workspaces save each tab's `id`, `group`, `lane` and `charter`, so a reopened workspace puts lanes back
 under their tab and gives each its charter again. Dragging a row to another window moves its lanes too.
@@ -152,7 +167,8 @@ a Steward tab. Handles are `T<tab id>` for open tabs and `C<id>` for the Closed 
 
 The shell function passes `--allowedTools "$CLAUDE_PANE_ALLOW"`, which for the Steward names every
 tool except `close_sessions`, so closing tabs goes through Claude Code's own permission prompt.
-`open_session` types its brief without sending it. The Steward keeps Claude Code's normal tools (it
+`open_session` types its brief and sends it once the session is up, and the tab is marked
+(`by: 'steward'`, saved with the workspace) so the tab list shows which ones the Steward opened. The Steward keeps Claude Code's normal tools (it
 writes lists and edits instruction files); that it hands real work to other sessions is its brief,
 not a tool restriction. One Steward per window, saved with the workspace; it is left out of the
 Registrar, Clean up and the Closed list.

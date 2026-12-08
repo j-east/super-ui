@@ -81,9 +81,15 @@ and offers to move it here: the session is ended in its terminal and its convers
 which the terminal window is safe to close. Nothing is moved unless you click, and sessions in other folders
 are left out of it.
 
-**Lanes.** When a session decides a piece of work belongs in its own focused session, it can open one
-beside itself. The tab on the left stays one row; its sessions line up across the top. The new session
-starts with its task typed in, waiting for you to press Enter.
+**Lanes.** A piece of work that belongs in its own focused session gets a lane: a session opened beside
+the one you are in, in the same folder. The tab on the left stays one row; its sessions line up across the
+top, and clicking the row takes you back to the main one. A session can open a lane itself, or you open
+one with the **+** on a tab (or on the strip, or Session → New lane) and write the task. The lane starts on
+its own: Claude is started and the task is sent as its first message, after any "trust this folder?"
+question is answered, and the message is typed again if that question swallowed it. **Send to** another
+agent (Antigravity, Codex, or another Claude) opens as a lane too, so the main session hears about it with
+your next message there and treats it as a subtask in hand elsewhere; from the lane, **Send to → Back to the
+main session** carries its result back and brings that tab to the front.
 
 **Close tabs without leaving loose ends.** Closing a tab says "this is no longer in progress". The app
 reads the session as it closes. If nothing was left open, the tab is simply gone. If it left loose ends
@@ -150,8 +156,8 @@ Ask it things like:
   pricing session."
 - "Add a line to this project's instructions so every session checks the to-do list first."
 
-It writes lists and instruction files into your project folder, opens sessions with a brief already
-typed in (you press Enter to start them), and closes finished tabs. What it does
+It writes lists and instruction files into your project folder, opens sessions that start on a brief it
+wrote (their tabs carry a ✦ so you can tell which ones it opened), and closes finished tabs. What it does
 not do is the work itself. That always goes to a session of its own, for a practical reason: the
 Steward's memory stays about your workspace, and the session doing the work starts clean.
 
@@ -201,8 +207,8 @@ schedule) can offer it: a card appears and you decide. The bot list is read from
 your computer, so it is as fresh as Grok Bot's last run, and what a bot does with a task is read in Grok
 Bot.
 
-The app only mentions an agent, to you or to your sessions, when that agent is installed. Lanes, Hand
-off, Split in two, Lunatic mode and the Resume lists are Claude only for now. Labels, digests and the
+The app only mentions an agent, to you or to your sessions, when that agent is installed. Opening lanes from
+inside a session, Hand off, Split in two, Lunatic mode and the Resume lists are Claude only for now. Labels, digests and the
 Registrar itself run on your Claude account, so Claude Code needs to be installed either way.
 
 ## Get started in two minutes

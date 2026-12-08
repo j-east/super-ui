@@ -113,6 +113,11 @@ function renderLanes() {
     c.append(dot, name, what, close);
     lanesEl.append(c);
   }
+  const add = document.createElement('button');
+  add.className = 'lane lane-add'; add.textContent = '+'; add.type = 'button';
+  add.title = 'New lane beside these: a Claude session in the same folder, started on a task you write';
+  add.onclick = () => openLaneForm(headOf(members));
+  lanesEl.append(add);
 }
 /** The tab to fill a pane with: most recently shown one that isn't on screen. */
 const nextUnshown = () => [...recent, ...views.keys()].map((id) => views.get(id)).find((v) => v && v.role !== 'steward' && !shown(v)) ?? null;
@@ -202,6 +207,7 @@ function renderTabs() {
     main.className = 'tname';
     const head = tabLabel(v) || v.title || v.name;
     main.textContent = v.mark + head + (v.lunatic ? ' 🌀' : '');
+    if (v.by === 'steward') { const by = document.createElement('span'); by.className = 'tby'; by.textContent = '✦'; by.title = 'Opened by the Steward'; main.prepend(by); }
     name.append(main);
     const lanes = members.filter((x) => x !== v);
     if (head !== v.name) {
@@ -219,7 +225,7 @@ function renderTabs() {
         d.className = 'tdot' + (x.busy ? ' busy' : '') + (x.attention === 'input' ? ' input' : x.attention ? ' done' : '');
         const nm = document.createElement('span'); nm.className = 'tlane-name'; nm.textContent = x.lane || 'session';
         row.append(d, nm);
-        const what = tabLabel(x);
+        const what = tabLabel(x) || (x.pending ? 'starting…' : '');
         if (what) { const w = document.createElement('span'); w.className = 'tlane-what'; w.textContent = what; row.append(w); }
         row.title = `Lane: ${x.lane || 'session'}${what ? `\n${what}` : ''}`;
         row.onpointerdown = (e) => e.stopPropagation(); // a click on a lane is not the start of dragging the tab
@@ -228,13 +234,19 @@ function renderTabs() {
       }
       name.append(list);
     }
+    const plus = document.createElement('button');
+    plus.className = 'tclose tplus'; plus.textContent = '+';
+    plus.title = 'New lane under this session: a Claude session in the same folder, started on a task you write';
+    plus.onpointerdown = (e) => e.stopPropagation(); // not the start of dragging the tab
+    plus.onclick = (e) => { e.stopPropagation(); openLaneForm(v); };
     const close = document.createElement('button');
     close.className = 'tclose'; close.textContent = '×';
     close.title = members.length > 1 ? `Close this tab and its ${members.length - 1} lane${members.length > 2 ? 's' : ''} (ends their shells)` : 'Close tab (ends its shell)';
     close.onclick = (e) => { e.stopPropagation(); for (const x of members) send({ type: 'close-tab', tab: x.id }); };
-    t.append(dot, name, close);
+    t.append(dot, name, plus, close);
     t.dataset.id = v.id;
-    t.onclick = () => { if (!consumeDragClick()) activate(members.includes(active) ? active.id : views.has(lastInGroup.get(v.group)) && views.get(lastInGroup.get(v.group)).group === v.group ? lastInGroup.get(v.group) : v.id); };
+    // The row is the session that opened the lanes: clicking it goes back to that one. Each lane under it has its own row.
+    t.onclick = () => { if (!consumeDragClick()) activate(v.id); };
     attachTabDrag(t, { bar: box, onReorder: reorderTabs, onDetach: detachTab, onDone: renderTabs, onOut: dropHint });
     box.append(t);
   }
@@ -242,6 +254,7 @@ function renderTabs() {
   $('bar-title').textContent = active ? (tabLabel(active) || active.title || active.name) : '';
   $('no-tabs').hidden = tabViews().length > 0;
   renderLanes();
+  for (const v of views.values()) v.setLaneBack(!!v.lane && groupOf(v).some((x) => x !== v));
   for (const p of panes) p.update();
   dockPane.update();
   const st = stewardView();
@@ -276,6 +289,7 @@ function showTabCard(t, v, n) {
     if (v.title && v.title !== head) tabCard.append(row('tc-title', v.title));
     const state = v.mode !== 'claude' ? 'Shell' : v.attention === 'input' ? 'Waiting for you'
       : v.busy ? 'Working…' : v.attention ? 'Finished' : 'Ready';
+    if (v.by === 'steward') tabCard.append(row('tc-title', '✦ Opened by the Steward'));
     tabCard.append(row('tc-meta', `${state}${v.mode === 'claude' && v.agent !== 'claude' ? ` · ${v.agentName}${v.agent === 'codex' ? ' (beta)' : ''}` : ''} · ${v.tilde(v.cwd)}${n <= 9 ? ` · ⌘${n}` : ''}`));
     tabCard.hidden = false;
     const r = t.getBoundingClientRect();
@@ -394,8 +408,11 @@ const SEND_ASKS = [
   ['review', 'Review it', 'Review the work described below. Read the files it mentions yourself, then tell me what is wrong, risky or missing. Do not edit anything.'],
   ['opinion', 'Second opinion', 'Below is where another agent got to. Give me your own take: what would you do differently, and why? Do not edit anything.'],
   ['continue', 'Carry on from here', 'Pick this work up where it was left off and finish it. Check the current state of the files before changing anything.'],
+  ['result', 'Here is the result', 'Below is what the lane you handed this to came back with. Take it in, check anything that matters against the files, and carry on with the main task from here.'],
   ['own', 'My own words', ''],
 ];
+/** The lane a Send to opens is named after the ask, so the strip across the top reads "review", "second-opinion"… */
+const LANE_NAMES = { review: 'review', opinion: 'second-opinion', continue: 'carry-on' };
 const sendDlg = document.createElement('dialog');
 sendDlg.className = 'ws-dialog cu-dialog st-dialog';
 sendDlg.innerHTML = `
@@ -433,26 +450,77 @@ document.body.append(sendDlg);
   const go = () => {
     if (!target || !ask.value.trim()) return;
     const include = q('input[name="st-with"]:checked')?.value ?? 'summary';
-    try { localStorage.setItem('sendWith', include); } catch { /* not remembered */ }
-    target.view.send({ type: 'handoff', agent: target.agent, text: ask.value, include });
+    try { localStorage.setItem(target.back ? 'sendBackWith' : 'sendWith', include); } catch { /* not remembered */ }
+    const picked = [...q('.st-asks').children].find((b) => b.classList.contains('on'))?.dataset.id ?? 'own';
+    if (target.back) target.view.send({ type: 'send-back', text: ask.value, include });
+    else target.view.send({ type: 'handoff', agent: target.agent, text: ask.value, include, lane: LANE_NAMES[picked] ?? '' });
     close();
   };
   q('.st-go').onclick = go;
   ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(); } });
   document.addEventListener('send-to', (e) => {
     target = e.detail;
-    q('h2').textContent = `Send to ${target.name}`;
-    q('.st-go').textContent = `Open ${target.name}`;
-    q('.st-note').textContent = `${target.name} opens in a new tab in this folder with this typed in. Nothing is sent until you press Enter there, so you can still change it.`;
+    const back = !!target.back;
+    q('h2').textContent = back ? 'Send back to the main session' : `Send to ${target.name}`;
+    q('.st-go').textContent = back ? 'Send back' : `Send to ${target.name}`;
+    q('.st-note').textContent = back
+      ? `Goes into the session this lane was opened from (the "main" tab beside it) as a message, with what you chose of this lane's conversation, and that tab comes to the front.`
+      : `${target.name} opens as a lane beside this session, in the same folder, and gets this as its first message as soon as it is up. The two stay together in the tab list; this session hears about it with your next message here.`;
+    for (const b of q('.st-asks').children) b.hidden = back ? b.dataset.id === 'continue' : b.dataset.id === 'result';
     const typed = target.text.trim();
-    if (typed) { ask.value = typed; pick('own'); } else { ask.value = SEND_ASKS[0][2]; pick('review'); }
-    let saved = 'summary';
-    try { saved = localStorage.getItem('sendWith') || saved; } catch { /* default */ }
+    if (typed) { ask.value = typed; pick('own'); } else if (back) { ask.value = SEND_ASKS.find(([id]) => id === 'result')[2]; pick('result'); } else { ask.value = SEND_ASKS[0][2]; pick('review'); }
+    let saved = back ? 'last' : 'summary';
+    try { saved = localStorage.getItem(back ? 'sendBackWith' : 'sendWith') || saved; } catch { /* default */ }
     (q(`input[name="st-with"][value="${saved}"]`) ?? q('input[name="st-with"]')).checked = true;
     sync();
     if (!sendDlg.open) sendDlg.showModal();
     ask.focus(); ask.select();
   });
+}
+
+// ---------- New lane: a Claude session beside a tab, started on a task you write ----------
+const laneDlg = document.createElement('dialog');
+laneDlg.className = 'ws-dialog cu-dialog st-dialog';
+laneDlg.innerHTML = `
+  <header><h2>New lane</h2><button class="ws-x" title="Close (Esc)">×</button></header>
+  <section class="cu-body">
+    <label>What should it do?</label>
+    <textarea class="st-ask ln-prompt" rows="5" spellcheck="true" placeholder="The task, written as you would say it to a fresh session: it has none of this conversation."></textarea>
+    <div class="ln-row">
+      <label>Lane name <input class="ln-name" maxlength="40" spellcheck="false" placeholder="from the task"></label>
+    </div>
+    <details class="ln-more"><summary>What it owns, and must not touch (optional)</summary>
+      <textarea class="st-ask ln-charter" rows="2" spellcheck="true" placeholder="For example: the UI only; leave src/server.ts to the main session."></textarea>
+    </details>
+    <p class="ws-muted ln-note"></p>
+    <div class="st-foot"><button type="button" class="st-cancel">Cancel</button><button type="button" class="primary ln-go">Open lane</button></div>
+  </section>`;
+document.body.append(laneDlg);
+function openLaneForm(v) {
+  const q = (s) => laneDlg.querySelector(s);
+  const parent = v && views.has(v.id) ? v : active;
+  if (!parent) { toast('Open a tab first'); return; }
+  laneDlg.dataset.tab = parent.id;
+  q('.ln-prompt').value = ''; q('.ln-name').value = ''; q('.ln-charter').value = ''; q('.ln-more').open = false;
+  q('.ln-note').textContent = `Opens beside "${tabLabel(parent) || parent.title || parent.name}" in ${parent.tilde(parent.cwd)}. Claude starts there and your task is sent as its first message, after any trust question is answered; nothing is lost if one comes up. That session hears about the lane with your next message to it.`;
+  if (!laneDlg.open) laneDlg.showModal();
+  q('.ln-prompt').focus();
+}
+{
+  const q = (s) => laneDlg.querySelector(s);
+  const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const close = () => laneDlg.close();
+  q('.ws-x').onclick = q('.st-cancel').onclick = close;
+  laneDlg.addEventListener('click', (e) => { if (e.target === laneDlg) close(); });
+  const go = () => {
+    const prompt = q('.ln-prompt').value.trim();
+    if (!prompt) { q('.ln-prompt').focus(); return; }
+    const lane = slug(q('.ln-name').value).slice(0, 40) || slug(prompt.split(/\s+/).slice(0, 3).join(' ')).slice(0, 40) || 'lane';
+    send({ type: 'new-lane', tab: laneDlg.dataset.tab, lane, charter: q('.ln-charter').value.trim(), prompt });
+    close();
+  };
+  q('.ln-go').onclick = go;
+  for (const el of [q('.ln-prompt'), q('.ln-name'), q('.ln-charter')]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || el === q('.ln-name'))) { e.preventDefault(); go(); } });
 }
 
 // ---------- A workspace that looks damaged: offer its last good version before opening ----------
@@ -939,12 +1007,13 @@ for (const [action, name, sub] of [
   ['reload', 'Reload', 'Restart Claude and resume this conversation, with skills, MCP servers and settings read afresh. Waits for the current turn to end.'],
   ['handoff', 'Hand off and start fresh', 'Types a request for a handoff document, after which the session restarts clean and reads it. You press Enter.'],
   ['split', 'Split in two', 'Opens a copy of this conversation beside it, so each can take one direction.'],
+  ['lane', 'New lane…', 'A fresh Claude session beside this one, in the same folder, started on a task you write. This session hears about it with your next message.'],
 ]) {
   const b = document.createElement('button');
   const t = document.createElement('b'); t.textContent = name;
   const s = document.createElement('span'); s.textContent = sub;
   b.append(t, s);
-  b.onclick = () => { sessionMenu.hidden = true; if (active) send({ type: 'session-tool', tab: active.id, action }); active?.focusInput(); };
+  b.onclick = () => { sessionMenu.hidden = true; if (action === 'lane') { openLaneForm(active); return; } if (active) send({ type: 'session-tool', tab: active.id, action }); active?.focusInput(); };
   sessionMenu.append(b);
 }
 // Antigravity tabs only: put the Registrar's plugin in this project, or take it out. Nothing is written until you click.
@@ -1018,11 +1087,11 @@ function onMessage(m) {
     views.get(m.tab)?.dispose();
     const v = new TabView(m.tab, { send, theme: theme.term, home, screen: m.screen, pane: m.role === 'steward' ? dockPane : focused });
     views.set(m.tab, v);
-    v.group = m.group ?? m.tab; v.lane = m.lane ?? ''; v.role = m.role ?? '';
+    v.group = m.group ?? m.tab; v.lane = m.lane ?? ''; v.role = m.role ?? ''; v.by = m.by ?? '';
     v.setMode(m.mode, m.cwd, m.agent, m.linked);
     v.reset(m.entries);
     v.setQueue(m.queue ?? []);
-    v.lunatic = m.lunatic; v.busy = m.busy; v.setSnap(m.snap ?? {}); v.label = m.label ?? null; v.setDialog(m.dialog ?? null);
+    v.lunatic = m.lunatic; v.busy = m.busy; v.setSnap(m.snap ?? {}); v.label = m.label ?? null; v.setDialog(m.dialog ?? null); v.setPending(m.pending ?? null);
     if (v.role === 'steward') { // into its panel: opened if you asked for it, or if it was open last time
       const asked = pendingFocus === m.tab;
       if (asked) pendingFocus = null;
@@ -1045,8 +1114,13 @@ function onMessage(m) {
     case 'lunatic': v.lunatic = m.on; renderTabs(); break;
     case 'attention': alertTab(v, m.reason, m.label); break;
     case 'live': v.setLive(m.text); return;
+    case 'paths-ok': v.pathsFound(m.paths ?? []); return;
     case 'label': v.label = m.label; v.seeded = !!m.seeded; renderTabs(); return;
     case 'dialog': v.setDialog(m.dialog); return;
+    case 'pending': v.setPending(m.text); renderTabs(); return;
+    case 'pending-lost': // could not be delivered (its agent never came up): into the text box, so it is not lost
+      if (m.text) { v.input.value = m.text; v.sizeComposer(); v.note(`⏳ Could not send this (no agent came up in this tab):\n\n${m.text}`, 'note'); toast('The message waiting for this tab could not be sent. It is in the text box and in the transcript above.'); }
+      return;
     case 'snap': v.setSnap(m); paneOf(v)?.autoSnap(); return;
     case 'queue': v.setQueue(m.items); return;
     case 'trust-auto': v.note(m.own ? 'Folder trusted: it is one of the app\'s own, as you chose before.' : 'Folder trusted, as you chose before in this app.', 'note'); break;
