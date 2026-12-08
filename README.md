@@ -218,15 +218,15 @@ installed yet, the app's start screen offers to install it for you.
 
 **Mac (Apple Silicon)**
 
-1. Download the `mac-arm64.zip` from the [latest release](https://github.com/j-east/super-ui/releases/latest),
+1. Download the `arm64.zip` from the [latest release](https://github.com/j-east/super-ui/releases/latest),
    unzip it, and drag the app to Applications.
-2. The first time, macOS will refuse to open it, because the app isn't registered with Apple yet. Go to
-   System Settings → Privacy & Security and click **Open Anyway**.
+2. Open it. The app is signed and notarized with Apple, so there is nothing to click through.
 
 **Windows**
 
 1. Download the `.exe` from the [latest release](https://github.com/j-east/super-ui/releases/latest) and run it.
-2. Windows will warn that it doesn't recognize the app, for the same reason. Click **More info**, then **Run anyway**.
+2. Windows will warn that it doesn't recognize the app, because it isn't signed yet. Click **More info**, then
+   **Run anyway**.
 
 The Windows version is new and experimental. If something breaks, [tell us](https://github.com/j-east/super-ui/issues).
 
