@@ -13,7 +13,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" width="960" alt="Five Claude Code sessions moved from Terminal into Super UI, then Send to Antigravity, a split view, the Steward with the Registrar flags, and Clean up">
+  <a href="https://www.youtube.com/watch?v=V7wC_48zcjo"><img src="docs/demo.gif" width="960" alt="Five Claude Code sessions moved from Terminal into Super UI, then Send to Antigravity, a split view, the Steward with the Registrar flags, and Clean up"></a><br>
+  <a href="https://www.youtube.com/watch?v=V7wC_48zcjo">Full walkthrough on YouTube</a>
 </p>
 
 I made this because I run five or six Claude Code sessions at once and kept losing them in terminal tabs.
@@ -26,8 +27,6 @@ text and throws the structure away. Super UI reads the log and renders it as a p
 headings and tables, each tool call folded to one line, questions as cards you click. The CLI itself runs
 underneath, untouched, on your own login and subscription. Each tab is a plain terminal emulator, so run
 whatever you want in it before you launch a harness.
-
-[![Walkthrough](https://img.youtube.com/vi/V7wC_48zcjo/0.jpg)](https://www.youtube.com/watch?v=V7wC_48zcjo "Super UI walkthrough")
 
 ## What it does
 
