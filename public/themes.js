@@ -191,6 +191,12 @@ export function applyTheme(name, terms) {
   for (const [k, v] of Object.entries(t.ui)) root.setProperty(`--${k}`, v);
   // Inline code (file names, commands) takes the blue Claude Code itself prints them in, which is the same in every terminal theme.
   root.setProperty('--inline', t.dark ? '#b1b9f9' : '#5769f7');
+  // The agents' marks (✳ Claude, ◆ Antigravity, ⬡ Codex) take the theme's own orange-ish, blue and green where
+  // it has a terminal palette; a theme without one gets the app's own three.
+  const claudeTheme = name.startsWith('claude');
+  root.setProperty('--agent-claude', claudeTheme ? t.ui.accent : t.term.yellow ?? (t.dark ? '#d97757' : '#c96442'));
+  root.setProperty('--agent-agy', t.term.blue ?? (t.dark ? '#6ea8fe' : '#2f6fd6'));
+  root.setProperty('--agent-codex', t.term.green ?? t.ui.ok);
   document.documentElement.dataset.mode = t.dark ? 'dark' : 'light';
   document.getElementById('hljs-css').href = t.dark ? '/vendor/hljs-dark.css' : '/vendor/hljs-light.css';
   for (const term of terms) term.options.theme = t.term;

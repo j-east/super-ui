@@ -15,6 +15,24 @@ button, select { font: inherit; font-size: 13px; color: var(--text); }
 #tabbar { flex: 0 0 38px; display: flex; align-items: center; gap: 4px; padding: 0 8px;
   background: var(--panel); border-bottom: 1px solid var(--line); }
 #main { flex: 1 1 auto; display: flex; min-height: 0; }
+#update-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 5px 12px; font-size: 13px; color: var(--text);
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
+#update-bar[hidden] { display: none; }
+#update-bar .spacer { flex: 1 1 auto; }
+#update-bar .ub-text { font-weight: 600; }
+#update-bar .ub-how { color: var(--muted); }
+#update-bar .ub-cmd { padding: 2px 7px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; user-select: all; }
+#update-bar button, #update-bar a.ub-get { border: 1px solid var(--line); background: none; color: var(--text); border-radius: 7px; padding: 3px 10px; font-size: 12.5px; cursor: pointer; text-decoration: none; }
+#update-bar button:hover, #update-bar a.ub-get:hover { border-color: var(--accent); color: var(--accent); }
+#update-bar a.ub-get, #update-bar .ub-copy { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+#update-bar a.ub-get:hover, #update-bar .ub-copy:hover { color: var(--bg); opacity: .9; }
+#update-bar .ub-skip, #update-bar .ub-x { border: 0; color: var(--muted); }
+#update-bar .ub-x { font-size: 16px; line-height: 1; padding: 2px 6px; }
+#update-bar .ub-notes { flex: 1 1 100%; max-height: 200px; overflow-y: auto; margin: 4px 0 2px; padding: 8px 12px; border-radius: 7px; background: var(--bg); border: 1px solid var(--line); font-size: 12.5px; line-height: 1.45; }
+#update-bar .ub-notes[hidden] { display: none; }
+#update-bar .ub-notes p, #update-bar .ub-notes ul { margin: 4px 0; }
+#update-bar .ub-notes a { color: var(--accent); }
+#update-bar .ub-all { display: inline-block; margin-top: 6px; }
 #sidebar { flex: 0 0 var(--side-w, 232px); display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); }
 #tabs { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; padding: 8px 6px; }
 .tab { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 5px 4px 5px 10px; border-radius: 7px;
@@ -110,6 +128,10 @@ body:not(.side-collapsed) #bar-title { display: none; }
 body.has-agy .send-to-menu .if-agy, body.has-codex .send-to-menu .if-codex, body.has-grokbot .send-to-menu .if-grokbot { display: block; }
 .compose-toggle { border: 1px solid var(--line); background: none; border-radius: 6px; padding: 1px 8px; cursor: pointer; font-size: 12px; color: var(--muted); }
 .compose-toggle.on { color: var(--accent); border-color: var(--accent); }
+.view-toggle:hover { color: var(--text); border-color: var(--accent); }
+/* View: the terminal alone. The transcript goes, the strip stays on top, the terminal takes the pane. */
+.pane.term-only .transcript, .pane.term-only .launcher { display: none; }
+.pane.term-only .term-pane { flex: 1 1 auto; }
 
 /* transcript entries */
 .msg { margin: 18px 0; }
@@ -357,6 +379,13 @@ details.compacted .body { white-space: pre-wrap; font-size: 13px; line-height: 1
 #panes { flex: 1 1 auto; display: flex; min-width: 0; min-height: 0; position: relative; }
 .pane { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; position: relative; --term-h: 260px; }
 .pane + .pane { border-left: 1px solid var(--line); }
+/* Quad: up to four panes in a two-by-two grid; a third with no fourth takes the whole bottom row */
+#panes.quad { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+#panes.quad .pane { min-height: 0; }
+#panes.quad .pane:nth-of-type(n+3) { border-top: 1px solid var(--line); }
+#panes.quad .pane:nth-of-type(3) { border-left: 0; }
+#panes.quad .pane:nth-of-type(3):last-of-type { grid-column: 1 / -1; }
+#panes.quad .ph-sum { -webkit-line-clamp: 1; }
 #panes.split .pane:not(.focused) { --pane-dim: 1; }
 #panes.split .pane:not(.focused) .divider { opacity: .65; }
 #panes.split .pane.focused .divider { box-shadow: inset 0 2px 0 var(--accent); }
@@ -640,10 +669,10 @@ body.side-collapsed #side-top { margin: 6px 4px 0; }
 .tlane-name { flex: none; font-weight: 600; }
 .agent-mark { flex: none; width: 1.1em; text-align: center; font-weight: 400; }
 .agent-mark:empty { display: none; }
-.agent-mark.claude { color: #d97757; }
-.agent-mark.agy { color: #5b9bf5; }
-.agent-mark.codex { color: #3fb68b; }
-.lane-name .agent-mark { display: inline-block; margin-right: 5px; }
+.agent-mark.claude { color: var(--agent-claude, #d97757); }
+.agent-mark.agy { color: var(--agent-agy, #5b9bf5); }
+.agent-mark.codex { color: var(--agent-codex, #3fb68b); }
+.lane-name .agent-mark, .tname .agent-mark, .ph-label .agent-mark { display: inline-block; margin-right: 5px; }
 .tlane .agent-mark { margin-right: -3px; }
 .tlane-what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
 .tab:has(.tlanes) { align-items: flex-start; }
@@ -652,6 +681,10 @@ body.side-collapsed #side-top { margin: 6px 4px 0; }
 .ln-row { display: flex; gap: 10px; margin: 8px 0 2px; }
 .ln-row label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .ln-row input { flex: 1; min-width: 160px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); padding: 5px 8px; font: inherit; font-size: 13px; }
+.ln-row select { border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); padding: 5px 8px; font: inherit; font-size: 13px; }
+.ln-row label[hidden], .ln-raw-l[hidden] { display: none; }
+.ln-raw-l { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.ln-raw-l input { accent-color: var(--accent); }
 .ln-more { margin: 6px 0 2px; font-size: 13px; color: var(--muted); }
 .ln-more summary { cursor: pointer; }
 .ln-more textarea { margin-top: 6px; }

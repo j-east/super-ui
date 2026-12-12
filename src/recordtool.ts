@@ -9,6 +9,8 @@ import type http from 'node:http';
 import path from 'node:path';
 import { DATA_DIR, WIN } from './platform.js';
 import { hasAgy, hasCodex, hasGrokBot } from './installed.js';
+import { agentOf } from './agents.js';
+import type { AgentKind } from './procwatch.js';
 import { STEWARD_NOTE, STEWARD_ALLOW, STEWARD_TOOLS, isStewardTool } from './steward.js';
 
 const DIR = path.join(DATA_DIR, 'mcp');
@@ -39,6 +41,13 @@ function installedNote(steward: boolean): string {
     const others = [hasAgy() ? 'Antigravity (agent "antigravity")' : '', hasCodex() ? 'Codex (agent "codex")' : ''].filter(Boolean);
     out.push(others.length ? `Besides Claude Code, this computer has ${others.join(' and ')}. Open a session in one of them only when the user names it.`
       : 'Claude Code is the only agent installed on this computer: do not offer sessions in another one.');
+  } else {
+    const others = [hasAgy() ? 'Antigravity (agent "antigravity")' : '', hasCodex() ? 'Codex (agent "codex")' : ''].filter(Boolean);
+    if (others.length) out.push(`Besides Claude Code, this computer has ${others.join(' and ')}. mcp__registrar__open_lane can start a lane in one of them: do that when the user names the agent ` +
+      '(use Codex to build this, have Antigravity check the work), and otherwise leave the agent out. A lane in another agent has none of your tools or instructions, so its prompt must stand alone.');
+    out.push('open_lane can also start a lane raw (raw: true): the agent comes up without the skills, plugins, MCP servers and instruction files loaded here. Offer or use it when the user asks for a raw, bare or clean session.');
+    out.push('For changes to the workspace itself rather than to the work (closing or opening several sessions, gathering loose tasks into a list, tidying up after a big job), call mcp__registrar__ask_steward: ' +
+      'it passes your request to the Steward, the one session in this window that organises the others, and opens it if it is not running. The Steward answers the user there, not you.');
   }
   if (hasGrokBot()) out.push('Grok Bot is installed on this computer: a separate app whose bots run in the cloud on their own computers, on a schedule if asked, with the user\'s connected accounts, and keep going when this computer is closed. ' +
     'They cannot see this computer\'s files or this conversation. ' +
@@ -73,15 +82,51 @@ const TOOL = {
 
 const LANE_TOOL = {
   name: 'open_lane',
-  description: 'Hand a task to a lane: a separate Claude Code session, scoped to one concern of the project, opened as a sub-tab beside this session in the same folder. ' +
+  description: 'Hand a task to a lane: a separate session (Claude Code unless `agent` says otherwise), scoped to one concern of the project, opened as a sub-tab beside this session in the same folder. ' +
     'Use this in place of opening a terminal window or running a lane launcher script. The prompt is sent to the lane as its first message as soon as its Claude is up, so write it complete: the lane starts on it without the user adding anything. ' +
     'If the lane is already open beside this session, the prompt is sent to that one. ' +
+    'Unless `report` is false, you are told when the lane stops: a message arrives here by itself with the end of its reply. Until then the task is the lane\'s: do not poll it and do not do the work here. ' +
     'Follow the project\'s own lane rules first (for example a registry at .claude/lanes.md, and asking the user before creating a new lane). After calling this, drop the task: it belongs to the lane.',
   inputSchema: { type: 'object', properties: {
     lane: { type: 'string', description: 'Short kebab-case lane name, for example "ui" or "ops". Shown on the sub-tab.' },
     charter: { type: 'string', description: 'The lane\'s charter: what it owns, where it lives, what it must not touch. Given to the lane session as standing instructions. Keep it short.' },
     prompt: { type: 'string', description: 'The task, written to the lane session in the user\'s voice. It has none of this conversation, so restate the specifics.' },
+    agent: { type: 'string', enum: ['claude', 'antigravity', 'codex'], description: 'Which agent runs the lane. Leave out for Claude Code. Another one only if your instructions say it is installed and the user asks for it by name.' },
+    report: { type: 'boolean', description: 'Whether this session is told each time the lane stops (its turn ends), with the end of its reply, so it can check the result and keep the lane going with message_lane. On unless set to false. Set false for a lane the user will run themselves.' },
+    model: { type: 'string', description: 'The model the lane\'s agent should use, as that agent names it (for example "opus" for Claude Code). Leave it out: the lane then runs on the model the user has set as that agent\'s default, which is their choice. ' +
+      'Name one only when the user names it for this lane, and pass exactly the one they named. Never pick a model yourself, and never swap theirs for a cheaper, faster or "more suitable" one, even if it would be more efficient.' },
+    raw: { type: 'boolean', description: 'Start the lane\'s agent bare: none of the skills, plugins, MCP servers, hooks or custom instructions installed on this computer (for Claude Code that includes CLAUDE.md and this app\'s own tools, so a raw lane cannot open lanes itself). ' +
+      'A bare agent has more room for the task and is less distracted, which suits a focused piece of coding or checking that needs only the files in the folder. Use it when the user asks for a raw, bare or clean session; the prompt must then carry every rule the lane should follow. Claude Code and Codex only.' },
   }, required: ['lane', 'prompt'], additionalProperties: false },
+};
+const MESSAGE_LANE_TOOL = {
+  name: 'message_lane',
+  description: 'Send a message to a lane open beside this session, whatever agent runs it (Claude Code, Codex, Antigravity). It is sent as the lane\'s next message, as if the user had typed it. ' +
+    'Use it to keep a lane going after it reports that it stopped: answer its question, give it the next step, or tell it what is still missing. ' +
+    'When its task is complete, do not message it again: take the result and tell the user. The lane has none of this conversation, so each message must stand alone.',
+  inputSchema: { type: 'object', properties: {
+    lane: { type: 'string', description: 'The lane\'s name, as given to open_lane or shown on its sub-tab.' },
+    text: { type: 'string', description: 'The message, in the user\'s voice.' },
+  }, required: ['lane', 'text'], additionalProperties: false },
+};
+const READ_LANE_TOOL = {
+  name: 'read_lane',
+  description: 'Read where a lane open beside this session stands: what it was asked, whether it is working, waiting on the user or idle, and the end of its latest reply. Read-only. ' +
+    'Use it to check a lane\'s result before relying on it; do not call it in a loop to wait for a lane, because a lane that reports tells you when it stops.',
+  inputSchema: { type: 'object', properties: {
+    lane: { type: 'string', description: 'The lane\'s name, as given to open_lane or shown on its sub-tab.' },
+  }, required: ['lane'], additionalProperties: false },
+  annotations: { readOnlyHint: true },
+};
+const ASK_STEWARD_TOOL = {
+  name: 'ask_steward',
+  description: 'Pass a request to the Steward: the one session in this window whose subject is the workspace itself. It can look across every session, open new ones with a brief, close finished ones, ' +
+    'gather loose tasks into lists and keep the standing instructions current. Use it for changes larger than this session: several sessions to open or close, work to reorganise, a list to gather. ' +
+    'The Steward is opened if it is not running, your request is sent to it, and it answers the user in its own panel. Nothing comes back here, so say in one line that you asked it. ' +
+    'It has none of this conversation: restate names, files and the goal.',
+  inputSchema: { type: 'object', properties: {
+    request: { type: 'string', description: 'What the Steward should do, written so it stands alone.' },
+  }, required: ['request'], additionalProperties: false },
 };
 const RESTART_TOOL = {
   name: 'restart_session',
@@ -101,7 +146,11 @@ let offer: (tab: string, title: string, text: string) => { text: string; isError
 export function onGrokBotOffer(fn: typeof offer): void { offer = fn; }
 
 export type Restart = (tab: string, mode: 'reload' | 'fresh', then: string) => { text: string; isError?: boolean };
-export interface LaneRequest { lane: string; charter: string; prompt: string }
+export interface LaneRequest { lane: string; charter: string; prompt: string; agent?: AgentKind; model?: string; report?: boolean; raw?: boolean }
+/** What a session can do with a lane beside it, after opening it. */
+export type LaneCall = (tab: string, lane: string, text?: string) => { text: string; isError?: boolean };
+/** A model name as typed into a shell: letters, digits and . _ : / - [ ] only. Anything else is dropped whole. */
+export const modelName = (v: unknown): string => (typeof v === 'string' && /^[\w.:/\-[\]]{1,80}$/.test(v.trim()) ? v.trim() : '');
 
 export function clearRecordTool(): void { try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ } }
 export function forgetTab(tab: string): void {
@@ -146,7 +195,11 @@ export function handleRecordTool(req: http.IncomingMessage, res: http.ServerResp
   /** The Steward's tools: null when `tab` is not a Steward. */
   steward: (tab: string, name?: string, args?: Record<string, unknown>) => { text: string; isError?: boolean } | null, restart: Restart,
   /** True for a tab whose agent is not Claude Code: it gets the record and restart, not lanes (a lane is a Claude session with a launch note). */
-  plain: (tab: string) => boolean = () => false): void {
+  plain: (tab: string) => boolean = () => false,
+  /** A session's request to the Steward of its window. */
+  askSteward: (tab: string, request: string) => { text: string; isError?: boolean } = () => ({ text: 'Not available.', isError: true }),
+  /** message_lane (with text) and read_lane (without). */
+  laneCall: LaneCall = () => ({ text: 'Not available.', isError: true })): void {
   // Claude Code sends no Origin; a web page would. Only the holder of the token gets an answer.
   if (!recordToolOn() || req.headers.origin || req.headers.authorization !== `Bearer ${token}`) { res.writeHead(403).end(); return; }
   if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }).end(); return; }
@@ -161,7 +214,7 @@ export function handleRecordTool(req: http.IncomingMessage, res: http.ServerResp
       reply({ protocolVersion: typeof m.params?.protocolVersion === 'string' ? m.params.protocolVersion : '2025-03-26',
         capabilities: { tools: {} }, serverInfo: { name: 'registrar', version: '1' } });
     } else if (m.method === 'ping') reply({});
-    else if (m.method === 'tools/list') reply({ tools: [...(steward(tab) ? [TOOL, ...STEWARD_TOOLS, RESTART_TOOL] : plain(tab) ? [TOOL, RESTART_TOOL] : [TOOL, LANE_TOOL, RESTART_TOOL]), ...(hasGrokBot() ? [GROKBOT_TOOL] : [])] });
+    else if (m.method === 'tools/list') reply({ tools: [...(steward(tab) ? [TOOL, ...STEWARD_TOOLS, RESTART_TOOL] : plain(tab) ? [TOOL, RESTART_TOOL] : [TOOL, LANE_TOOL, MESSAGE_LANE_TOOL, READ_LANE_TOOL, ASK_STEWARD_TOOL, RESTART_TOOL]), ...(hasGrokBot() ? [GROKBOT_TOOL] : [])] });
     else if (m.method === 'tools/call' && m.params?.name === GROKBOT_TOOL.name) {
       const a = m.params?.arguments ?? {};
       const out = offer(tab, typeof a.title === 'string' ? a.title : '', typeof a.text === 'string' ? a.text : '');
@@ -185,7 +238,18 @@ export function handleRecordTool(req: http.IncomingMessage, res: http.ServerResp
       const str = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
       const lane = str(a.lane, 40).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
       const prompt = str(a.prompt, 6000);
-      const out = lane && prompt ? openLane(tab, { lane, charter: str(a.charter, 3000), prompt }) : { text: 'open_lane needs a lane name and a prompt.', isError: true };
+      const out = lane && prompt ? openLane(tab, { lane, charter: str(a.charter, 3000), prompt, agent: agentOf(a.agent), model: modelName(a.model), report: a.report !== false, raw: a.raw === true }) : { text: 'open_lane needs a lane name and a prompt.', isError: true };
+      reply({ content: [{ type: 'text', text: out.text }], isError: !!out.isError });
+    } else if (m.method === 'tools/call' && (m.params?.name === MESSAGE_LANE_TOOL.name || m.params?.name === READ_LANE_TOOL.name)) {
+      const a = m.params?.arguments ?? {};
+      const lane = typeof a.lane === 'string' ? a.lane.trim().toLowerCase().slice(0, 40) : '';
+      const text = typeof a.text === 'string' ? a.text.trim().slice(0, 6000) : '';
+      const send = m.params.name === MESSAGE_LANE_TOOL.name;
+      const out = !lane ? { text: 'Name the lane.', isError: true } : send && !text ? { text: 'message_lane needs the text to send.', isError: true } : laneCall(tab, lane, send ? text : undefined);
+      reply({ content: [{ type: 'text', text: out.text }], isError: !!out.isError });
+    } else if (m.method === 'tools/call' && m.params?.name === ASK_STEWARD_TOOL.name) {
+      const request = typeof m.params?.arguments?.request === 'string' ? m.params.arguments.request.trim().slice(0, 6000) : '';
+      const out = request ? askSteward(tab, request) : { text: 'ask_steward needs a request.', isError: true };
       reply({ content: [{ type: 'text', text: out.text }], isError: !!out.isError });
     } else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } }));
   });

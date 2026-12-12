@@ -9,7 +9,7 @@ const FILE = path.join(DATA_DIR, 'windows.json');
 const RESTART_FRESH_MS = 120_000;
 
 /** `win`: the window's id when saved. `worth`: it holds a conversation (a lone shell tab is not worth offering back). */
-export interface WindowRec { win: string; workspace: string | null; tabs: WorkspaceTab[]; worth: boolean }
+export interface WindowRec { win: string; workspace: string | null; tabs: WorkspaceTab[]; worth: boolean; /** Which of `tabs` was showing. */ active?: number }
 
 /** `restart`: the app is about to restart itself and should reopen these without asking. */
 export function saveOpenWindows(windows: WindowRec[], restart = false): void {
@@ -26,7 +26,7 @@ export function takeOpenWindows(): { windows: WindowRec[]; restart: boolean } | 
   if (!Array.isArray(d?.windows)) return null;
   const windows: WindowRec[] = d.windows.filter((w: any) => typeof w?.win === 'string' && Array.isArray(w.tabs) && w.tabs.length
     && w.tabs.every((t: any) => t && typeof t.cwd === 'string'))
-    .map((w: any) => ({ win: w.win.slice(0, 64), workspace: typeof w.workspace === 'string' ? w.workspace : null, tabs: w.tabs, worth: !!w.worth }));
+    .map((w: any) => ({ win: w.win.slice(0, 64), workspace: typeof w.workspace === 'string' ? w.workspace : null, tabs: w.tabs, worth: !!w.worth, active: Number.isInteger(w.active) && w.active >= 0 ? w.active : 0 }));
   const restart = d.restart === true && Date.now() - Number(d.at) < RESTART_FRESH_MS;
   if (d.restart) saveOpenWindows(windows);
   return windows.length ? { windows, restart } : null;

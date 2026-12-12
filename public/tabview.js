@@ -156,6 +156,12 @@ export class TabView {
   /** Session summary line: Claude's AI title, else one you set, else your first message. */
   /** The mark before a running session's name: ✳ Claude, ◆ Antigravity, ⬡ Codex. */
   get mark() { return this.mode !== 'claude' ? '' : this.agent === 'agy' ? '◆ ' : this.agent === 'codex' ? '⬡ ' : '✳ '; }
+  /** The mark as an element in its agent's colour (set per theme); empty for a plain shell. */
+  markEl() {
+    const m = el('span', 'agent-mark ' + (this.mark ? this.agent : 'none'), this.mark.trim());
+    if (this.mark) m.title = this.agentName;
+    return m;
+  }
   get agentName() { return this.agent === 'agy' ? 'Antigravity' : this.agent === 'codex' ? 'Codex' : 'Claude'; }
   get title() { return this.mode === 'claude' || this.hasTranscript ? (this.titles.ai || this.titles.custom || this.titles.first) : ''; }
   tilde(p) { return this.home && p.startsWith(this.home) ? '~' + p.slice(this.home.length) : p; }

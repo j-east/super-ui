@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/hero.svg" width="760" alt="A pixel-art hero in a mask and cape, fist raised, flying past windows for three coding agents">
+  <img src="docs/hero.svg" width="760" alt="A pixel-art hero in a mask and cape, fist raised, flying past windows for coding agents">
 </p>
 
 <h1 align="center">Super UI</h1>
@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=V7wC_48zcjo"><img src="docs/demo.gif" width="960" alt="Five Claude Code sessions moved from Terminal into Super UI, then Send to Antigravity, a split view, the Steward with the Registrar flags, and Clean up"></a><br>
+  <a href="https://www.youtube.com/watch?v=V7wC_48zcjo"><img src="docs/demo.gif" width="960" alt="Claude Code sessions moved from Terminal into Super UI, then Send to Antigravity, a split view, the Steward with the Registrar flags, and Clean up"></a><br>
   <a href="https://www.youtube.com/watch?v=V7wC_48zcjo">Full walkthrough on YouTube</a>
 </p>
 
-I made this because I run five or six Claude Code sessions at once and kept losing them in terminal tabs.
+I made this because I run Claude Code sessions in parallel and kept losing them in terminal tabs.
 Every tab says `claude`, one has been waiting twenty minutes on a y/n, and two of them have built the same
 thing two different ways. Others may find it useful too.
 
@@ -69,10 +69,27 @@ installed, the start screen offers to install it.
 
 **Mac (Apple Silicon).** Download the `arm64.zip` from the
 [latest release](https://github.com/j-east/super-ui/releases/latest), unzip it, drag the app to
-Applications. It's signed and notarized, so it just opens.
+Applications. It's signed and notarized, so it just opens. Or with Homebrew (it asks you to trust the
+tap once, as it does for any tap outside Homebrew's own):
+
+```sh
+brew tap j-east/tap && brew trust j-east/tap
+brew install --cask super-ui
+```
 
 **Windows.** Download the `.exe` from the latest release. SmartScreen will complain because the Windows
-build isn't signed yet: **More info**, then **Run anyway**. It's new and lightly tested.
+build isn't signed yet: **More info**, then **Run anyway**. It's new and lightly tested. Or with Scoop
+(the portable build, no installer):
+
+```powershell
+scoop bucket add j-east https://github.com/j-east/scoop-bucket
+scoop install super-ui
+```
+
+**Updates.** The app checks GitHub for a newer release shortly after it starts and twice a day, and
+tells you in a bar under the toolbar, with the command for Homebrew or Scoop or a download link, and the
+release notes. Nothing about you is sent: it reads the public releases list. Skip a version there, or
+turn the check off with `CLAUDE_PANE_NO_UPDATE_CHECK=1`.
 
 **Terminal command.** The app offers to put `super-ui` (`sui` for short) on your PATH, two symlinks in
 `/usr/local/bin`. `cd` into a project and `sui` opens its workspace with every conversation resumed, or a
@@ -118,7 +135,7 @@ On Windows, `Ctrl+Shift` where the Mac uses `⌘`.
 | `⌘B` | Show or hide the tab list |
 | `⌘I` | Inbox |
 | `⌘J` | Jump to a session that is waiting on you |
-| `⌘\` | Split view |
+| `⌘\` | Split view: two panes, then four, then one |
 | `⌥⌘S` / `⌥⌘O` | Name this workspace / open a saved one |
 
 ## Contributing

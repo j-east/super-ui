@@ -287,6 +287,38 @@ also open in a tab there (`also`). Windows get `outside-sessions` on connect and
 process, then resumes the conversation with `restoreTab`. A live process cannot be moved between terminals,
 which is why it is end-and-resume.
 
+## Releasing, and how a copy hears about it
+
+Two kinds of update notice, both in `src/`:
+
+- `updates.ts` watches the app's own files under it. A rebuild while the app runs (you, or a session
+  editing Super UI) shows the "Super UI was updated" card: reload the windows, or restart with every tab
+  back. It is for people hacking on the app.
+- `newversion.ts` asks GitHub's releases API, 20 seconds after start and then every 12 hours, in the
+  installed app only (`CLAUDE_PANE_APP=1`), whether the latest release is newer than `package.json` says.
+  If so, every window gets a `new-version` message and shows the bar under the toolbar, with the
+  command for the way this copy was installed (a Homebrew Caskroom folder, a Scoop apps folder in the
+  program path) or a download link, and the release notes. "Skip this version" goes in `prefs.json`;
+  the × hides it until the next start. The request carries no account, no token and a generic client
+  name.
+
+To release a version:
+
+1. Bump `version` in `package.json`, commit, tag `vX.Y.Z` and push the tag. GitHub Actions
+   (`.github/workflows/windows.yml`) builds the Windows installer and portable zip, smoke-tests them,
+   and creates the Release with them attached.
+2. On the Mac, `SIGN_ID=… NOTARY_PROFILE=… npm run dist` and attach `dist.noindex/release/Super-UI-X.Y.Z-arm64.zip`
+   to that Release (`gh release upload vX.Y.Z <zip>`).
+3. `node scripts/packaging.mjs` writes the package-manager manifests under `packaging/` with the
+   checksums of the released files: the Homebrew cask, the Scoop manifest and the winget manifests.
+4. Copy `packaging/homebrew/Casks/super-ui.rb` into the tap repo (`j-east/homebrew-tap`, `Casks/`) and
+   `packaging/scoop/super-ui.json` into the bucket repo (`j-east/scoop-bucket`, `bucket/`), commit and
+   push. Users then get it with `brew upgrade --cask super-ui` and `scoop update super-ui`.
+5. winget is a pull request to `microsoft/winget-pkgs` per version
+   (`wingetcreate submit packaging/winget/manifests/j/j-east/SuperUI/X.Y.Z` does it); an unsigned
+   installer is accepted, but SmartScreen still warns on install. Homebrew's own cask repo wants a
+   project with about 75 stars or 30 forks first, so the tap is the way in until then.
+
 ## Environment switches
 
 | | |
@@ -294,3 +326,4 @@ which is why it is end-and-resume.
 | `CLAUDE_PANE_NO_LABELS=1` | No tab labels and no Registrar (nothing is sent to `claude -p`) |
 | `CLAUDE_PANE_NO_REGISTRAR=1` | No Registrar and no `check_record` tool; labels stay on |
 | `CLAUDE_PANE_SHELL` | Shell to run in each tab instead of your login shell |
+| `CLAUDE_PANE_NO_UPDATE_CHECK=1` | No check of GitHub for a newer release (no update bar) |

@@ -17,7 +17,7 @@ const native = window.webkit?.messageHandlers?.native ?? window.cpHost ?? null;
 const params = new URLSearchParams(location.search);
 if (!params.get('w')) { params.set('w', crypto.randomUUID()); history.replaceState(null, '', `?${params}`); }
 const views = new Map(); // tab id -> TabView
-// The window shows one pane, or two side by side (split). `focused` is the one the tab bar and keyboard
+// The window shows one pane, two side by side (split) or up to four in a grid (quad). `focused` is the one the tab bar and keyboard
 // act on; `active` is the tab shown in it.
 const panesEl = $('panes');
 const panes = [];
@@ -25,6 +25,7 @@ let focused = null;
 let active = null;
 const recent = []; // tab ids, most recently shown first (what a new split pane shows)
 let home = '';
+let platform = '';
 let pendingFocus = null;
 
 // ---------- themes ----------
@@ -48,9 +49,18 @@ themeSel.onchange = () => {
 function newPane() {
   const p = new Pane(panesEl, { send, onFocus: (q) => { if (q !== focused) focusPane(q); } });
   panes.push(p);
-  panesEl.classList.toggle('split', panes.length > 1);
-  $('split-btn').classList.toggle('on', panes.length > 1);
+  syncSplit();
   return p;
+}
+/** The window's layout follows how many panes it has: one, two side by side (split) or up to four in a grid (quad). */
+function syncSplit() {
+  const n = panes.length, b = $('split-btn');
+  panesEl.classList.toggle('split', n > 1);
+  panesEl.classList.toggle('quad', n > 2);
+  b.classList.toggle('on', n > 1);
+  b.textContent = n > 2 ? '⊞ Quad' : '◫ Split';
+  b.title = (n > 2 ? 'Four tabs in a grid. Click to go back to one.' : n > 1 ? 'Two tabs side by side. Click for four in a grid (quad).' : 'Split: show two tabs side by side; click again for four (quad).')
+    + ' ⌘\\ steps through. Drag a tab onto a pane to show it there.';
 }
 const paneOf = (v) => panes.find((p) => p.view === v) ?? (dockPane?.view === v ? dockPane : null);
 /** The sessions that are tabs: every one but the Steward, which lives in its own panel on the right. */
@@ -60,6 +70,11 @@ const stewardView = () => [...views.values()].find((v) => v.role === 'steward') 
 const kb = () => (dockFocus && dockPane?.view ? dockPane.view : active);
 const shown = (v) => !!paneOf(v);
 
+let toldActive = null;
+/** The server keeps which tab is in front, so reopening the window (or reloading the page) comes back to it. */
+function tellActive() {
+  if (active && active.role !== 'steward' && active.id !== toldActive) { toldActive = active.id; send({ type: 'active-tab', tab: active.id }); }
+}
 function focusPane(p) {
   if (focused && focused !== p) focused.setFocused(false);
   focused = p;
@@ -67,6 +82,7 @@ function focusPane(p) {
   p.setFocused(panes.length > 1);
   active = p.view;
   if (active) { active.attention = null; active.focusInput(); touch(active.id); }
+  tellActive();
   renderTabs();
 }
 function touch(id) {
@@ -87,14 +103,6 @@ const lanesEl = document.createElement('div');
 lanesEl.id = 'lanes'; lanesEl.hidden = true;
 panesEl.replaceWith(stage);
 stage.append(lanesEl, panesEl);
-/** Which agent a lane runs, as its mark (✳ Claude, ◆ Antigravity, ⬡ Codex); empty for a plain shell. */
-function agentMark(v) {
-  const m = document.createElement('span');
-  m.className = 'agent-mark ' + (v.mark.trim() ? v.agent : 'none');
-  m.textContent = v.mark.trim();
-  if (v.mark.trim()) m.title = v.agentName;
-  return m;
-}
 // Right-click a lane: move it out from under the session that opened it, or close it.
 const laneMenu = document.createElement('div');
 laneMenu.className = 'send-to-menu'; laneMenu.hidden = true;
@@ -133,7 +141,7 @@ function renderLanes() {
     const name = document.createElement('span');
     name.className = 'lane-name';
     name.textContent = v.lane || 'main';
-    name.prepend(agentMark(v));
+    name.prepend(v.markEl());
     const what = document.createElement('span');
     what.className = 'lane-what';
     what.textContent = tabLabel(v) || '';
@@ -184,20 +192,41 @@ function split(id) {
   }
   for (const q of panes) q.setFocused(q === focused);
 }
-/** Remove a pane: its tabs move (hidden) to the remaining one. */
+/** Remove a pane: its tabs move (hidden) to the focused one, or the first left. */
 function unsplit(gone) {
   if (panes.length < 2) return;
-  const keep = panes.find((p) => p !== gone);
+  const keep = focused && focused !== gone ? focused : panes.find((p) => p !== gone);
   gone.view?.setActive(false);
   for (const v of views.values()) if (v.pane === gone) v.mount(keep);
   panes.splice(panes.indexOf(gone), 1);
   gone.dispose();
-  panesEl.classList.remove('split');
-  $('split-btn').classList.remove('on');
+  syncSplit();
   keep.setFocused(false);
   focused = null;
   focusPane(keep);
-  keep.view?.layout();
+  requestAnimationFrame(() => { for (const p of panes) p.view?.layout(); });
+}
+/** The Split button and ⌘\: one pane, then two side by side, then four in a grid, then back to one. */
+function cycleSplit() {
+  if (panes.length === 1) { split(); return; }
+  if (panes.length === 2) {
+    // Quad: the two new panes show the most recent tabs that are not on screen. With none to show, back to one.
+    const keep = focused;
+    while (panes.length < 4) {
+      const v = nextUnshown();
+      if (!v) break;
+      newPane().show(v, false);
+    }
+    if (panes.length > 2) {
+      for (const q of panes) q.setFocused(q === keep);
+      renderTabs();
+      requestAnimationFrame(() => { for (const p of panes) p.view?.layout(); });
+      return;
+    }
+    toast('Quad needs more than two tabs open.');
+  }
+  const keep = focused ?? panes[0];
+  for (const p of panes.filter((q) => q !== keep)) unsplit(p);
 }
 
 // ---------- tabs ----------
@@ -207,7 +236,7 @@ function activate(id) {
   if (!v) return;
   if (v.role === 'steward') { openDock(true); return; }
   const holder = paneOf(v);
-  if (holder) { if (holder !== focused) focusPane(holder); else { active = v; renderTabs(); } return; }
+  if (holder) { if (holder !== focused) focusPane(holder); else { active = v; tellActive(); renderTabs(); } return; }
   focused.show(v);
   focusPane(focused);
 }
@@ -239,7 +268,8 @@ function renderTabs() {
     const main = document.createElement('span');
     main.className = 'tname';
     const head = tabLabel(v) || v.title || v.name;
-    main.textContent = v.mark + head + (v.lunatic ? ' 🌀' : '');
+    main.textContent = head + (v.lunatic ? ' 🌀' : '');
+    main.prepend(v.markEl());
     if (v.by === 'steward') { const by = document.createElement('span'); by.className = 'tby'; by.textContent = '✦'; by.title = 'Opened by the Steward'; main.prepend(by); }
     name.append(main);
     const lanes = members.filter((x) => x !== v);
@@ -257,7 +287,7 @@ function renderTabs() {
         const d = document.createElement('span');
         d.className = 'tdot' + (x.busy ? ' busy' : '') + (x.attention === 'input' ? ' input' : x.attention ? ' done' : '');
         const nm = document.createElement('span'); nm.className = 'tlane-name'; nm.textContent = x.lane || 'session';
-        row.append(d, agentMark(x), nm);
+        row.append(d, x.markEl(), nm);
         const what = tabLabel(x) || (x.pending ? 'starting…' : '');
         if (what) { const w = document.createElement('span'); w.className = 'tlane-what'; w.textContent = what; row.append(w); }
         row.title = `Lane: ${x.lane || 'session'}${x.mark.trim() ? ` (${x.agentName})` : ''}${what ? `\n${what}` : ''}\nRight-click for more`;
@@ -357,7 +387,7 @@ function dropTarget(at) {
   if (!at) return null;
   const r = panesEl.getBoundingClientRect();
   if (at.x < r.left || at.x > r.right || at.y < r.top || at.y > r.bottom) return null;
-  if (panes.length > 1) return { pane: panes.find((p) => { const b = p.el.getBoundingClientRect(); return at.x >= b.left && at.x <= b.right; }) ?? panes[1] };
+  if (panes.length > 1) return { pane: panes.find((p) => { const b = p.el.getBoundingClientRect(); return at.x >= b.left && at.x <= b.right && at.y >= b.top && at.y <= b.bottom; }) ?? panes[1] };
   return at.x > r.left + r.width / 2 ? { split: true, rect: { left: r.left + r.width / 2, top: r.top, width: r.width / 2, height: r.height } } : null;
 }
 function detachTab(id, at) {
@@ -396,7 +426,7 @@ function dropHint(at) {
 $('new-tab').onclick = () => send({ type: 'new-tab', from: active?.id });
 $('no-tabs-new').onclick = () => send({ type: 'new-tab' });
 
-$('split-btn').onclick = () => split();
+$('split-btn').onclick = () => cycleSplit();
 // The tab list on the left collapses to a rail of status dots.
 function setSidebar(collapsed) {
   document.body.classList.toggle('side-collapsed', collapsed);
@@ -512,7 +542,7 @@ document.body.append(sendDlg);
   });
 }
 
-// ---------- New lane: a Claude session beside a tab, started on a task you write ----------
+// ---------- New lane: a session beside a tab (Claude, or another installed agent), started on a task you write ----------
 const laneDlg = document.createElement('dialog');
 laneDlg.className = 'ws-dialog cu-dialog st-dialog';
 laneDlg.innerHTML = `
@@ -520,6 +550,11 @@ laneDlg.innerHTML = `
   <section class="cu-body">
     <label>What should it do?</label>
     <textarea class="st-ask ln-prompt" rows="5" spellcheck="true" placeholder="The task, written as you would say it to a fresh session: it has none of this conversation."></textarea>
+    <div class="ln-row">
+      <label>Agent <select class="ln-agent"></select></label>
+      <label class="ln-model-l">Model <select class="ln-model-sel"></select><input class="ln-model" maxlength="80" spellcheck="false" autocapitalize="off" placeholder="model name" hidden></label>
+    </div>
+    <label class="ln-raw-l" title="The agent starts bare: none of the skills, plugins, MCP servers, hooks or instruction files on this computer are loaded, so it has more room for the task. Claude also starts without CLAUDE.md and without this app's own tools; Codex keeps its few built-in skills."><input type="checkbox" class="ln-raw"> Raw: start it without skills, plugins and MCP servers</label>
     <div class="ln-row">
       <label>Lane name <input class="ln-name" maxlength="40" spellcheck="false" placeholder="from the task"></label>
     </div>
@@ -530,13 +565,40 @@ laneDlg.innerHTML = `
     <div class="st-foot"><button type="button" class="st-cancel">Cancel</button><button type="button" class="primary ln-go">Open lane</button></div>
   </section>`;
 document.body.append(laneDlg);
+/** What each agent offers, as the server last read it (see src/models.ts). Until it arrives: the default and a name typed by hand. */
+let laneModels = { claude: [], agy: [], codex: [], defaults: {} };
+function fillLaneModels() {
+  const agent = laneDlg.querySelector('.ln-agent').value, ms = laneDlg.querySelector('.ln-model-sel');
+  if (!agent) return;
+  const keep = ms.dataset.agent === agent ? ms.value : '';
+  const def = laneModels.defaults?.[agent];
+  ms.replaceChildren(new Option(def ? `Its default (${def})` : 'Its default', ''), ...(laneModels[agent] ?? []).map((m) => new Option(m.label, m.id)), new Option('Another…', '\u0000other'));
+  ms.dataset.agent = agent;
+  ms.value = [...ms.options].some((o) => o.value === keep) ? keep : '';
+  laneDlg.querySelector('.ln-model').hidden = ms.value !== '\u0000other';
+}
 function openLaneForm(v) {
   const q = (s) => laneDlg.querySelector(s);
   const parent = v && views.has(v.id) ? v : active;
   if (!parent) { toast('Open a tab first'); return; }
   laneDlg.dataset.tab = parent.id;
-  q('.ln-prompt').value = ''; q('.ln-name').value = ''; q('.ln-charter').value = ''; q('.ln-more').open = false;
-  q('.ln-note').textContent = `Opens beside "${tabLabel(parent) || parent.title || parent.name}" in ${parent.tilde(parent.cwd)}. Claude starts there and your task is sent as its first message, after any trust question is answered; nothing is lost if one comes up. That session hears about the lane with your next message to it.`;
+  q('.ln-prompt').value = ''; q('.ln-name').value = ''; q('.ln-charter').value = ''; q('.ln-more').open = false; q('.ln-model').value = ''; q('.ln-model-sel').dataset.agent = ''; q('.ln-raw').checked = false;
+  // Which agent runs it: only the ones installed here. The choice is kept for the next lane.
+  const sel = q('.ln-agent');
+  const has = (c) => document.body.classList.contains(c);
+  sel.replaceChildren(new Option('✳ Claude', 'claude'), ...(has('has-agy') ? [new Option('◆ Antigravity', 'agy')] : []), ...(has('has-codex') ? [new Option('⬡ Codex', 'codex')] : []));
+  const last = localStorage.getItem('laneAgent');
+  sel.value = [...sel.options].some((o) => o.value === last) ? last : 'claude';
+  const where = `Opens beside "${tabLabel(parent) || parent.title || parent.name}" in ${parent.tilde(parent.cwd)}.`;
+  sel.onchange = () => {
+    const name = sel.selectedOptions[0].text.slice(2);
+    q('.ln-raw-l').hidden = sel.value === 'agy'; // Antigravity has no bare start
+    fillLaneModels();
+    q('.ln-note').textContent = `${where} ${name} starts there and your task is sent as its first message, after any trust question is answered; nothing is lost if one comes up. That session hears about the lane with your next message to it.`;
+  };
+  sel.onchange();
+  q('.ln-model-sel').onchange = () => { const other = q('.ln-model-sel').value === '\u0000other'; q('.ln-model').hidden = !other; if (other) q('.ln-model').focus(); };
+  send({ type: 'lane-models' }); // the list is read fresh each time the form opens
   if (!laneDlg.open) laneDlg.showModal();
   q('.ln-prompt').focus();
 }
@@ -550,11 +612,16 @@ function openLaneForm(v) {
     const prompt = q('.ln-prompt').value.trim();
     if (!prompt) { q('.ln-prompt').focus(); return; }
     const lane = slug(q('.ln-name').value).slice(0, 40) || slug(prompt.split(/\s+/).slice(0, 3).join(' ')).slice(0, 40) || 'lane';
-    send({ type: 'new-lane', tab: laneDlg.dataset.tab, lane, charter: q('.ln-charter').value.trim(), prompt });
+    const agent = q('.ln-agent').value;
+    const model = q('.ln-model-sel').value === '\u0000other' ? q('.ln-model').value.trim() : q('.ln-model-sel').value;
+    const raw = agent !== 'agy' && q('.ln-raw').checked;
+    if (model && !/^[\w.:/\-[\]]{1,80}$/.test(model)) { toast('A model name has letters, digits and . _ : / - only.'); q('.ln-model').focus(); return; }
+    try { localStorage.setItem('laneAgent', agent); } catch { /* private mode */ }
+    send({ type: 'new-lane', tab: laneDlg.dataset.tab, lane, charter: q('.ln-charter').value.trim(), prompt, agent, model, raw });
     close();
   };
   q('.ln-go').onclick = go;
-  for (const el of [q('.ln-prompt'), q('.ln-name'), q('.ln-charter')]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || el === q('.ln-name'))) { e.preventDefault(); go(); } });
+  for (const el of [q('.ln-prompt'), q('.ln-name'), q('.ln-charter'), q('.ln-model')]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || el === q('.ln-name') || el === q('.ln-model'))) { e.preventDefault(); go(); } });
 }
 
 // ---------- A workspace that looks damaged: offer its last good version before opening ----------
@@ -588,6 +655,62 @@ document.body.append(fixDlg);
     q('.fx-keep').textContent = m.unreadable ? 'Cancel' : 'Open it as it is';
     if (!fixDlg.open) fixDlg.showModal();
   });
+}
+
+// ---------- a newer release: a bar under the toolbar, with how to get it for the way this copy was installed ----------
+{
+  const bar = $('update-bar');
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const HOW = {
+    brew: { say: 'Update with Homebrew:', cmd: 'brew upgrade --cask super-ui' },
+    scoop: { say: 'Update with Scoop:', cmd: 'scoop update super-ui' },
+  };
+  document.addEventListener('new-version', (e) => {
+    const m = { ...e.detail, platform };
+    bar.replaceChildren();
+    bar.classList.remove('open');
+    bar.append(mk('span', 'ub-text', `Super UI ${m.version} is out. You have ${m.current}.`));
+    const how = HOW[m.how];
+    if (how) {
+      bar.append(mk('span', 'ub-how', how.say), mk('code', 'ub-cmd', how.cmd));
+      const copy = mk('button', 'ub-copy', 'Copy');
+      copy.type = 'button';
+      copy.onclick = async () => { try { await navigator.clipboard.writeText(how.cmd); toast('Copied. Quit Super UI, run it, and open the app again.'); } catch { toast('Could not copy. Select the command and copy it.'); } };
+      bar.append(copy);
+    } else {
+      const a = mk('a', 'ub-get primary', m.platform === 'win32' ? 'Download the installer' : 'Download');
+      a.href = m.asset || m.url; a.target = '_blank'; a.rel = 'noopener';
+      a.title = m.asset ? 'Opens in your browser. Quit Super UI, replace the app with the new one, and open it again.' : 'The release page, in your browser';
+      bar.append(a);
+    }
+    const what = mk('button', 'ub-what', 'What’s new');
+    what.type = 'button';
+    const notes = mk('div', 'ub-notes');
+    notes.hidden = true;
+    what.onclick = () => {
+      if (!notes.childNodes.length) {
+        // Release notes are markdown from GitHub: rendered the same way as transcripts, with links out to the browser.
+        notes.innerHTML = DOMPurify.sanitize(marked.parse(m.notes || 'No notes with this release.'), { USE_PROFILES: { html: true } });
+        for (const l of notes.querySelectorAll('a')) { l.target = '_blank'; l.rel = 'noopener'; }
+        const all = mk('a', 'ub-all', 'Open the release page'); all.href = m.url; all.target = '_blank'; all.rel = 'noopener';
+        notes.append(all);
+      }
+      notes.hidden = !notes.hidden;
+      bar.classList.toggle('open', !notes.hidden);
+      requestAnimationFrame(() => { for (const p of panes) p.view?.layout(); });
+    };
+    const skip = mk('button', 'ub-skip', 'Skip this version');
+    skip.type = 'button';
+    skip.title = 'Not again for this release. The next one is announced.';
+    skip.onclick = () => { send({ type: 'skip-version', version: m.version }); hide(); };
+    const x = mk('button', 'ub-x', '×');
+    x.type = 'button'; x.title = 'Not now (again next time the app starts)';
+    x.onclick = hide;
+    bar.append(what, mk('span', 'spacer'), skip, x, notes);
+    bar.hidden = false;
+    requestAnimationFrame(() => { for (const p of panes) p.view?.layout(); });
+  });
+  function hide() { bar.hidden = true; requestAnimationFrame(() => { for (const p of panes) p.view?.layout(); }); }
 }
 
 // ---------- Super UI's own files changed while it runs: offer to apply it ----------
@@ -907,7 +1030,7 @@ window.cp = {
   activate: (id) => activate(String(id)),
   jumpToAttention: () => jumpToAttention(),
   redraw: () => panes.forEach((p) => p.view?.redraw()),
-  toggleSplit: () => split(),
+  toggleSplit: () => cycleSplit(),
   toggleInbox: () => inbox.toggle(),
   reopenTab: () => send({ type: 'reopen-tab' }),
   /** The host's folder dialog answered: go there in that tab. */
@@ -939,7 +1062,7 @@ document.addEventListener('keydown', (e) => {
   if (inbox.isOpen) { if (e.key === 'Escape') { inbox.close(); e.preventDefault(); e.stopPropagation(); } return; }
   if (registrar.isOpen) { if (e.key === 'Escape') { registrar.close(); e.preventDefault(); e.stopPropagation(); } return; }
   if (e.metaKey && !e.shiftKey && e.key === 'b' && !typingInField()) { toggleSidebar(); e.preventDefault(); e.stopPropagation(); return; } // ⌘B tab list
-  if (e.metaKey && e.key === '\\') { split(); e.preventDefault(); e.stopPropagation(); return; } // ⌘\ split / unsplit
+  if (e.metaKey && e.key === '\\') { cycleSplit(); e.preventDefault(); e.stopPropagation(); return; } // ⌘\ split / unsplit
   if (e.metaKey && /^[1-9]$/.test(e.key)) {          // ⌘1..9: switch tab
     const v = tabViews()[Number(e.key) - 1];
     if (v) { activate(v.id); e.preventDefault(); e.stopPropagation(); }
@@ -1080,8 +1203,9 @@ function onMessage(m) {
     home = m.home;
     $('phone-btn').hidden = !m.phoneView;
     document.documentElement.dataset.os = m.platform === 'win32' ? 'win' : 'mac';
+    platform = m.platform;
     for (const v of views.values()) v.dispose();
-    views.clear(); active = null; recent.length = 0;
+    views.clear(); active = null; toldActive = null; recent.length = 0;
     while (panes.length > 1) unsplit(panes[1]);
     panes[0].clear();
     dockPane.clear(); dock.hidden = true; setDockFocus(false);
@@ -1089,6 +1213,7 @@ function onMessage(m) {
   }
   if (m.type === 'workspaces') { workspaces.setList(m.list); setWelcomeWorkspaces(m.list); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'inbox') { inbox.setItems(m.items); return; }
+  if (m.type === 'lane-models') { laneModels = m.models ?? laneModels; if (laneDlg.open) fillLaneModels(); return; }
   if (m.type === 'later') { later.setItems(m.items, m.scheduling); return; }
   if (m.type === 'cleanup') { later.setRows(m.rows); return; }
   if (m.type === 'registrar') { registrar.setState(m); return; }
@@ -1097,7 +1222,7 @@ function onMessage(m) {
   if (m.type === 'toast') { toast(m.text); return; }
   if (m.type === 'remote') { showPhone(m); return; }
   if (m.type === 'reload') { location.reload(); return; }
-  if (m.type === 'grokbots' || m.type === 'grokbot-offer' || m.type === 'workspace-damaged' || m.type === 'update-ready' || m.type === 'reopen-offer' || m.type === 'outside-sessions') { document.dispatchEvent(new CustomEvent(m.type, { detail: m })); return; }
+  if (m.type === 'grokbots' || m.type === 'grokbot-offer' || m.type === 'workspace-damaged' || m.type === 'update-ready' || m.type === 'new-version' || m.type === 'reopen-offer' || m.type === 'outside-sessions') { document.dispatchEvent(new CustomEvent(m.type, { detail: m })); return; }
   if (m.type === 'grokbot-sent') { const v = views.get(m.tab); if (v?.input) { v.input.value = ''; v.sizeComposer?.(); } return; }
   if (m.type === 'pick-folder') { native?.postMessage({ type: 'choose-folder', tab: m.tab, cwd: m.cwd }); return; }
   if (m.type === 'workspace-name') { // this window is a workspace: the button becomes it, and opens its properties

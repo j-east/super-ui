@@ -179,21 +179,23 @@ export class Screen {
       if (cut < 0) cut = Math.max(0, opt - 6);
       return { rows: last - cut + 1, blank, foot: 0, empty: false };
     }
-    // The input box: between the two rules nearest the bottom.
     let low = -1, cut = -1;
-    for (let i = last; i >= Math.max(0, last - 14); i--) {
-      if (!RULE.test(lines[i]!)) continue;
-      if (low < 0) low = i; else { cut = i; break; }
-    }
     // Codex, in a terminal that tells it its colours, draws no rules: its box is a shaded block, with one
-    // empty shaded row above the text and one below, which stand where the rules would.
-    if (cut < 0) {
-      low = -1;
-      for (let i = last; i >= Math.max(0, last - 14) && low < 0; i--) if (this.shaded(i)) low = i;
-      if (low < 0) return null;
+    // empty shaded row above the text and one below, which stand where the rules would. Looked for first:
+    // rules in what the agent printed above it (a table, a divider) must not be taken for the box.
+    for (let i = last; i >= Math.max(0, last - 14) && low < 0; i--) if (this.shaded(i)) low = i;
+    if (low >= 0) {
       cut = low;
       while (cut > 0 && low - cut < 40 && this.shaded(cut - 1)) cut--;
-      if (low - cut < 2 || !lines[cut + 1]!.startsWith('›')) return null;
+      if (low - cut < 2 || !lines[cut + 1]!.startsWith('›')) low = cut = -1; // shaded, but not an input box
+    }
+    // The input box: between the two rules nearest the bottom.
+    if (cut < 0) {
+      low = -1;
+      for (let i = last; i >= Math.max(0, last - 14); i--) {
+        if (!RULE.test(lines[i]!)) continue;
+        if (low < 0) low = i; else { cut = i; break; }
+      }
     }
     if (cut < 0) return null; // no recognizable box: leave the pane alone
     let text = '';

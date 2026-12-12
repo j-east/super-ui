@@ -20,7 +20,7 @@ out. Click one. Done. No squinting at a terminal to find option 4.
 **One inbox for everything.** Press `⌘I` and see every session at once: who's asking you something, who's
 finished, who's still going. Answer questions right from the list.
 
-**Side by side.** Split the window and watch two sessions at once.
+**Side by side.** Split the window and watch two sessions at once, or four in a grid: the Split button steps from one pane to two to four and back.
 
 **Pick up where you left off.** Every window becomes a workspace as you use it: it names itself after
 the project and saves itself as tabs come and go. Close it, reopen it tomorrow, and every conversation
@@ -43,8 +43,15 @@ are left out of it.
 **Lanes.** A piece of work that belongs in its own focused session gets a lane: a session opened beside
 the one you are in, in the same folder. The tab on the left stays one row; its sessions line up across the
 top, and clicking the row takes you back to the main one. A session can open a lane itself, or you open
-one with the **+** on a tab (or on the strip, or Session → New lane) and write the task. The lane starts on
-its own: Claude is started and the task is sent as its first message, after any "trust this folder?"
+one with the **+** on a tab (or on the strip, or Session → New lane) and write the task. The form lets you
+pick which installed agent runs it (Claude, Antigravity or Codex) and its model. **Raw** starts Claude or
+Codex bare, without the skills, plugins, MCP servers and instruction files on your computer, for a focused
+task that needs only the files in the folder. A
+Claude session can do the same when you ask it to ("use Codex to check this"), and can pass a larger
+request to the Steward. A session that opens a lane is told each time that lane stops, with the end of its
+reply, and can send it the next step, so it can keep a lane going until the task is done. After 20 reports
+in a row the app stops waking it until you type to either one yourself. The lane starts on
+its own: the agent is started and the task is sent as its first message, after any "trust this folder?"
 question is answered, and the message is typed again if that question swallowed it. **Send to** another
 agent (Antigravity, Codex, or another Claude) opens as a lane too, so the main session hears about it with
 your next message there and treats it as a subtask in hand elsewhere; from the lane, **Send to → Back to the
@@ -267,5 +274,5 @@ On Windows, use `Ctrl+Shift` where the Mac uses `⌘` (so `Ctrl+Shift+T` for a n
 | `⌘B` | Show or hide the tab list |
 | `⌘I` | Inbox |
 | `⌘J` | Jump to a session that is waiting on you |
-| `⌘\` | Split view |
+| `⌘\` | Split view: two panes, then four, then one |
 | `⌥⌘S` / `⌥⌘O` | Name this workspace / open a saved one |

@@ -83,6 +83,12 @@ export class Tab {
   /** The lane this tab runs, if a session opened it as one; `charter` is that lane's scope, told to Claude at launch. */
   lane = '';
   charter = '';
+  /** Started bare, without skills, plugins or MCP servers (so, for Claude, without the app's own note and tools either). */
+  raw = false;
+  /** A lane a session opened and asked to hear back from: that session's tab id. Each time this lane's turn ends, it is told. */
+  reportTo = '';
+  /** How many times it has been told since you last typed to either of them yourself (see LANE_REPORTS in server.ts). */
+  reports = 0;
   private pending: Pending | null = null; // a message waiting to go into the agent's input box
   private dialog: Dialog | null = null; // the question Claude Code is showing, if any
   private dialogAt = -1;

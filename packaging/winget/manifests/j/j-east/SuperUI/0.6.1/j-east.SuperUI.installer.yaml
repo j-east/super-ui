@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: j-east.SuperUI
+PackageVersion: 0.6.1
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+ReleaseDate: 2026-12-12
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/j-east/super-ui/releases/download/v0.6.1/Super-UI-0.6.1-win-x64.exe
+  InstallerSha256: D73AEBABB2E91A374A7F2D26056F94BF55221DF60AA33F04841EB95BE18C6C3F
+ManifestType: installer
+ManifestVersion: 1.6.0

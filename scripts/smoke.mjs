@@ -118,6 +118,15 @@ const toolNames = (await (await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/list
 if (!toolNames.includes('open_lane')) throw new Error('open_lane tool is not offered');
 const laned = await (await rpc({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'open_lane', arguments: { lane: 'Ops Lane', charter: 'Owns ops.', prompt: 'Audit the funnel.' } } })).json();
 if (laned.result?.isError || !/Opened the "ops-lane" lane/.test(laned.result?.content?.[0]?.text ?? '')) throw new Error('open_lane did not open a lane: ' + JSON.stringify(laned));
+// A lane with a model named: the model goes on the agent's command line.
+if (!toolNames.includes('ask_steward')) throw new Error('ask_steward tool is not offered');
+for (const t of ['message_lane', 'read_lane']) if (!toolNames.includes(t)) throw new Error(t + ' tool is not offered');
+const read = await (await rpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'read_lane', arguments: { lane: 'ops-lane' } } })).json();
+if (read.result?.isError || !/^Lane "ops-lane" \(Claude\)/.test(read.result?.content?.[0]?.text ?? '')) throw new Error('read_lane did not read the lane: ' + JSON.stringify(read));
+const none = await (await rpc({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'message_lane', arguments: { lane: 'nope', text: 'hi' } } })).json();
+if (!none.result?.isError || !/Open lanes: /.test(none.result?.content?.[0]?.text ?? '')) throw new Error('message_lane to a missing lane did not say which are open: ' + JSON.stringify(none));
+const modelled = await (await rpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'open_lane', arguments: { lane: 'review', prompt: 'Check the work.', agent: 'claude', model: 'opus', raw: true } } })).json();
+if (modelled.result?.isError || !/running Claude Code raw \(.*\) with the model "opus"/.test(modelled.result?.content?.[0]?.text ?? '')) throw new Error('open_lane did not take a model: ' + JSON.stringify(modelled));
 { const lt = msgs.find((m) => m.type === 'tab-open' && m.lane === 'ops-lane');
   if (!lt || lt.group !== msgs.find((m) => m.type === 'tab-open').group) throw new Error('the lane tab did not open under the asking tab'); }
 // The heads-up hook: passed at launch, and its address answers only with the token.

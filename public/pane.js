@@ -1,5 +1,5 @@
 // One column of the window: launcher bar, transcript, status strip (divider) and terminal, showing one
-// tab at a time. A window has one pane, or two side by side when split.
+// tab at a time. A window has one pane, two side by side (split) or four in a grid (quad).
 
 const h = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -16,6 +16,16 @@ const LUNATIC_WARNING = 'Lunatic mode for this tab:\n\nWhenever Claude shows a n
 let savedH = Number(localStorage.getItem('termH') ?? 260);
 const autoFitOn = () => localStorage.getItem('termAuto') !== '0';
 const setAutoFit = (on) => localStorage.setItem('termAuto', on ? '1' : '0');
+// What a pane shows, stepped through by the View button on the status strip:
+//   both      the transcript above, the terminal below at a height you set
+//   terminal  the terminal alone, filling the pane
+//   chat      the transcript, with just the text box (auto-fit: the terminal is only as tall as the agent's input box)
+// "chat" and "both" are auto-fit on and off, so dragging the strip or double-clicking it still moves between them.
+const termOnly = () => localStorage.getItem('termOnly') === '1';
+const viewMode = () => (termOnly() ? 'terminal' : autoFitOn() ? 'chat' : 'both');
+const VIEWS = { both: ['⬒ Both', 'Showing the transcript and the terminal. Click for the terminal alone.'],
+  terminal: ['▣ Terminal', 'Showing the terminal alone. Click for the transcript with just the text box.'],
+  chat: ['☰ Chat', 'Showing the transcript with just the text box. Click for the transcript and the terminal together.'] };
 
 export class Pane {
   /** @param {{ send: (m: object) => void, onFocus: (p: Pane) => void }} deps */
@@ -34,7 +44,8 @@ export class Pane {
       <main class="transcript"></main>
       <div class="divider" title="Drag to resize · double-click: auto-fit (Claude tabs) or collapse/restore">
         <span class="dot"></span><span class="status">connecting…</span><span class="where"></span>
-        <button class="compose-toggle" title="A text box for writing your message: click to place the cursor, Shift+Enter for a new line. Off: type straight into the terminal.">✎ Text box</button>
+        <button class="view-toggle compose-toggle"></button>
+        <button class="compose-toggle compose-btn" title="A text box for writing your message: click to place the cursor, Shift+Enter for a new line. Off: type straight into the terminal.">✎ Text box</button>
         <button class="lunatic" title="Auto-pick option 1 on Claude's prompts in this tab">🌀 Lunatic</button>
       </div>
       <section class="term-pane"></section>`;
@@ -57,7 +68,21 @@ export class Pane {
       else send({ type: 'launch', tab: this.view.id, kind: act });
     });
 
-    this.composeBtn = q('.compose-toggle');
+    this.composeBtn = q('.compose-btn');
+    this.viewBtn = q('.view-toggle');
+    this.viewBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+    this.viewBtn.addEventListener('dblclick', (e) => e.stopPropagation());
+    this.viewBtn.onclick = () => {
+      const next = { both: 'terminal', terminal: 'chat', chat: 'both' }[viewMode()];
+      localStorage.setItem('termOnly', next === 'terminal' ? '1' : '0');
+      if (next !== 'terminal') setAutoFit(next === 'chat');
+      // Both: a terminal tall enough to read, if the last height was only the input box.
+      if (next === 'both') this.setTermH(Math.max(this.restoreH, 260));
+      document.dispatchEvent(new Event('pane-view'));
+      this.view?.focusInput();
+    };
+    this.onView = () => { this.update(); requestAnimationFrame(() => this.view?.layout()); };
+    document.addEventListener('pane-view', this.onView);
     this.composeBtn.addEventListener('mousedown', (e) => e.stopPropagation());
     this.composeBtn.addEventListener('dblclick', (e) => e.stopPropagation());
     this.composeBtn.onclick = () => {
@@ -79,21 +104,27 @@ export class Pane {
     this.restoreH = savedH > 0 ? savedH : 260;
     this.setTermH(this.termH, false);
     this.dividerEl.addEventListener('mousedown', (e) => {
-      if (e.target === this.lunaticBtn || e.target === this.composeBtn) return;
+      if (e.target === this.lunaticBtn || e.target === this.composeBtn || e.target === this.viewBtn) return;
       e.preventDefault();
       const bottom = this.el.getBoundingClientRect().bottom;
-      const move = (ev) => { setAutoFit(false); this.setTermH(bottom - ev.clientY - this.dividerEl.offsetHeight / 2); };
+      const move = (ev) => {
+        setAutoFit(false);
+        if (termOnly()) { localStorage.setItem('termOnly', '0'); document.dispatchEvent(new Event('pane-view')); } // dragging brings the transcript back
+        this.setTermH(bottom - ev.clientY - this.dividerEl.offsetHeight / 2);
+      };
       const up = () => {
         window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
         if (this.termH > 0) this.restoreH = this.termH;
+        document.dispatchEvent(new Event('pane-view')); // the View button says "Both" now
         this.view?.focusInput();
       };
       window.addEventListener('mousemove', move);
       window.addEventListener('mouseup', up);
     });
     this.dividerEl.addEventListener('dblclick', (e) => {
-      if (e.target === this.lunaticBtn || e.target === this.composeBtn) return;
-      if (this.view?.mode === 'claude' && !autoFitOn()) { setAutoFit(true); this.autoSnap(); this.view.focusInput(); return; }
+      if (e.target === this.lunaticBtn || e.target === this.composeBtn || e.target === this.viewBtn) return;
+      if (termOnly()) return;
+      if (this.view?.mode === 'claude' && !autoFitOn()) { setAutoFit(true); this.autoSnap(); this.view.focusInput(); document.dispatchEvent(new Event('pane-view')); return; }
       if (this.termH > 0) { this.restoreH = this.termH; this.setTermH(0); } else this.setTermH(this.restoreH);
       this.view?.focusInput();
     });
@@ -136,10 +167,15 @@ export class Pane {
     // The start screen has these buttons itself; the bar is for a shell tab that still shows an old transcript.
     this.launcherEl.hidden = !v || v.mode !== 'shell' || !v.hasTranscript;
     this.el.classList.toggle('lunatic', !!v?.lunatic);
+    const mode = viewMode();
+    // A new tab's start screen (folder, launch buttons) is in the transcript: it stays until something runs.
+    this.el.classList.toggle('term-only', mode === 'terminal' && !(v && v.mode === 'shell' && !v.hasTranscript));
+    [this.viewBtn.textContent, this.viewBtn.title] = VIEWS[mode];
     // Split view: a header saying which session this half is (the auto label and its sentence).
     const labelled = v && (v.mode === 'claude' || v.hasTranscript || v.seeded) ? v.label : null;
-    this.headLabel.textContent = v ? v.mark + (labelled?.label || v.title || v.name) : 'No tab';
-    const sum = !v ? '' : labelled?.summary || (v.title && v.title !== this.headLabel.textContent ? v.title : v.tilde(v.cwd));
+    this.headLabel.textContent = v ? (labelled?.label || v.title || v.name) : 'No tab';
+    if (v) this.headLabel.prepend(v.markEl());
+    const sum = !v ? '' : labelled?.summary || (v.title && v.title !== (labelled?.label || v.title || v.name) ? v.title : v.tilde(v.cwd));
     this.headSum.textContent = sum; this.headSum.title = sum;
     if (!v) { this.statusEl.textContent = 'No tab'; this.whereEl.textContent = ''; return; }
     this.cwdEl.textContent = v.tilde(v.cwd); this.cwdEl.title = v.cwd;
@@ -161,5 +197,5 @@ export class Pane {
     this.autoSnap();
   }
 
-  dispose() { this.ro.disconnect(); document.removeEventListener('composer-pref', this.onPref); this.el.remove(); }
+  dispose() { this.ro.disconnect(); document.removeEventListener('composer-pref', this.onPref); document.removeEventListener('pane-view', this.onView); this.el.remove(); }
 }

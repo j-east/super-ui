@@ -9,7 +9,7 @@ import { DATA_DIR } from './platform.js';
 
 const FILE = path.join(DATA_DIR, 'prefs.json');
 export const DEFAULT_SCHEDULING = '30-minute blocks on weekdays during working hours, in the next free slots this week, on my main calendar.';
-let prefs: { scheduling?: string; trusted?: string[]; ownTrusted?: boolean; grokbotAgent?: string; phoneView?: boolean; remote?: boolean; remoteKey?: string } = {};
+let prefs: { scheduling?: string; trusted?: string[]; ownTrusted?: boolean; grokbotAgent?: string; phoneView?: boolean; remote?: boolean; remoteKey?: string; skipVersion?: string } = {};
 try { prefs = JSON.parse(fs.readFileSync(FILE, 'utf8')) ?? {}; } catch { /* first run */ }
 
 /** Which Grok Bot agent gets what you hand over ("grokbotAgent" in prefs.json, an id from a Grok Bot agent link). Empty: its main agent. */
@@ -28,6 +28,9 @@ export function remoteKey(): string {
   if (typeof prefs.remoteKey !== 'string' || prefs.remoteKey.length < 32) { prefs.remoteKey = crypto.randomBytes(24).toString('base64url'); save(); }
   return prefs.remoteKey;
 }
+/** A release you chose not to hear about again (the update bar's "Skip this version"). */
+export const skipVersion = () => (typeof prefs.skipVersion === 'string' ? prefs.skipVersion : '');
+export function setSkipVersion(v: string): void { prefs.skipVersion = v.slice(0, 20); save(); }
 export function setScheduling(text: string): void {
   prefs.scheduling = text.replace(/\s+/g, ' ').trim().slice(0, 600);
   save();

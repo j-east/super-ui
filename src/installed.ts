@@ -10,9 +10,12 @@ const runnable = (places: string[]) => places.some((p) => { try { fs.accessSync(
 const home = os.homedir();
 
 /** Is Antigravity's CLI where its installer puts it? (Elsewhere on PATH still works: type `agy` in the terminal.) */
-export const hasAgy = () => runnable(WIN
+const AGY = WIN
   ? [path.join(home, '.local', 'bin', 'agy.exe'), path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Programs', 'Antigravity', 'bin', 'agy.exe')]
-  : [`${home}/.local/bin/agy`, '/opt/homebrew/bin/agy', '/usr/local/bin/agy']);
+  : [`${home}/.local/bin/agy`, '/opt/homebrew/bin/agy', '/usr/local/bin/agy'];
+export const hasAgy = () => runnable(AGY);
+/** Where it is, to run it ourselves (its list of models). */
+export const agyPath = (): string | null => AGY.find((p) => runnable([p])) ?? null;
 
 /** The bin folders of every Node that nvm installed (`npm i -g` puts a command in the current one's). */
 function nvmBins(): string[] {
