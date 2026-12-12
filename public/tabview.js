@@ -177,7 +177,7 @@ export class TabView {
     this.pendingEl.title = this.pending ? `${this.pending}\n\nGoes into the input box once ${this.agentName} is up and asking nothing. A trust question is waited for; a message it swallows is typed again.` : '';
   }
   /** This tab is a lane whose main session is still open: its Send to menu offers a way back. */
-  setLaneBack(on) { this.composerEl?.classList.toggle('is-lane', !!on); }
+  setLaneBack(on) { this.menuEl?.classList.toggle('is-lane', !!on); }
 
   // ---------- text box ----------
   // An ordinary text box that stands in for the agent's own input box while that one is empty: click to
@@ -198,7 +198,7 @@ export class TabView {
     const b = el('button', 'send-to-btn', 'Send to ▾');
     b.type = 'button';
     b.title = 'Bring another agent in on this work. You choose what it should do (review it, give a second opinion, carry on) and what it gets to read.';
-    const menu = el('div', 'send-to-menu');
+    const menu = this.menuEl = el('div', 'send-to-menu');
     menu.hidden = true;
     const item = (cls, label, title, run) => {
       const i = el('button', cls, label);
@@ -211,7 +211,7 @@ export class TabView {
     const what = 'Opens a short form: say what it should do and what it gets to read. Then a new tab in this folder, with that typed in. You press Enter there.';
     item('', '✳ Claude…', what, handoff('claude', 'Claude'));
     item('if-agy', '◆ Antigravity…', what, handoff('agy', 'Antigravity'));
-    item('if-codex', '⬡ Codex (experimental)…', what, handoff('codex', 'Codex'));
+    item('if-codex', '⬡ Codex (beta)…', what, handoff('codex', 'Codex'));
     // A lane: back to the session that opened it, with this lane's result.
     item('if-lane', '↩ Back to the main session…', 'Send what this lane came back with to the session that opened it (the "main" tab beside this one), with your note on what to do with it.',
       () => document.dispatchEvent(new CustomEvent('send-to', { detail: { view: this, back: true, name: 'main session', text: t.value } })));
@@ -228,7 +228,9 @@ export class TabView {
     });
     window.addEventListener('resize', () => { menu.hidden = true; });
     document.addEventListener('click', () => { menu.hidden = true; });
-    g.append(b, menu);
+    // The menu lives on the page itself: inside the terminal pane it is cut off at the pane's top edge.
+    g.append(b);
+    document.body.append(menu);
     this.composerEl.append(t, g);
     // A message the app is holding for this tab (a lane's task, a hand-off) until its agent is up and asking nothing.
     this.pendingEl = el('div', 'pending-note');
@@ -396,7 +398,7 @@ export class TabView {
     if (this.composing) this.updateComposer();
   }
 
-  dispose() { clearTimeout(this.hideTimer); clearTimeout(this.holdTimer); this.term.dispose(); this.logEl.remove(); this.jumpEl.remove(); this.host.remove(); this.composerEl.remove(); }
+  dispose() { clearTimeout(this.hideTimer); clearTimeout(this.holdTimer); this.term.dispose(); this.logEl.remove(); this.jumpEl.remove(); this.host.remove(); this.composerEl.remove(); this.menuEl.remove(); }
 
   // ---------- transcript ----------
   reset(entries) {

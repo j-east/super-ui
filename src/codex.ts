@@ -95,6 +95,12 @@ function patchSummary(patch: string): string {
 }
 
 function toolSummary(args: any): string {
+  // Astra models (Codex 0.174+) run shell commands through one `exec` tool whose input is JavaScript:
+  //   text(await tools.exec_command({cmd:`set -C\ncat > a.py <<'PY' ...`, ...}))
+  if (typeof args === 'string') {
+    const cmd = args.match(/tools\.exec_command\(\{\s*cmd:\s*`([\s\S]*?)`/)?.[1];
+    if (cmd) return (cmd.split('\n').find((l) => l.trim() && !/^set [-+]\w+$/.test(l.trim())) ?? cmd).trim().slice(0, 160);
+  }
   if (typeof args === 'string') return args.startsWith('*** Begin Patch') ? patchSummary(args) : args.split('\n')[0]!.slice(0, 160);
   if (!args || typeof args !== 'object') return '';
   const cmd = args.command ?? args.cmd;
@@ -111,6 +117,14 @@ function toolSummary(args: any): string {
  * Returns the output itself and the exit code, if the header named one.
  */
 function shellResult(text: string): { text: string; code: number | undefined } {
+  // Astra's exec tool: "Script completed / Wall time ... / Output:" then the shell result as one JSON object.
+  const js = text.match(/^Script (?:completed|failed)[\s\S]*?\nOutput:\n+(\{[\s\S]*\})\s*$/)?.[1];
+  if (js) {
+    try {
+      const j = JSON.parse(js);
+      if (typeof j?.output === 'string') return { text: j.output, code: typeof j.exit_code === 'number' ? j.exit_code : undefined };
+    } catch { /* not JSON after all */ }
+  }
   if (!/^Chunk ID: /.test(text)) return { text, code: undefined };
   const at = text.indexOf('\nOutput:\n');
   const head = at >= 0 ? text.slice(0, at) : text;

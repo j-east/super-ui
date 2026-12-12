@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-/** Which agent a tab is running: Claude Code, Google Antigravity's CLI (`agy`) or OpenAI's Codex CLI (`codex`, experimental). */
+/** Which agent a tab is running: Claude Code, Google Antigravity's CLI (`agy`) or OpenAI's Codex CLI (`codex`, beta). */
 export type AgentKind = 'claude' | 'agy' | 'codex';
 /** The agent running in a tab's shell (the name is from when Claude Code was the only one). */
 export interface ClaudeProc { pid: number; cwd: string; startedAt: number; args: string; kind: AgentKind }

@@ -123,6 +123,13 @@ export class Screen {
    * What you have typed on a row: its text without the cells an agent draws itself. Those are an inverse
    * cell (a drawn cursor) and placeholder text, which Claude Code draws dim and Antigravity in a grey.
    */
+  /** Does this row have a background colour from edge to edge (Codex's input box, drawn as a shaded block)? */
+  private shaded(y: number): boolean {
+    const line = this.term.buffer.active.getLine(this.term.buffer.active.baseY + y);
+    if (!line) return false;
+    return [1, this.term.cols >> 1, this.term.cols - 2].every((x) => { const c = line.getCell(x); return !!c && !c.isBgDefault() && !c.isInverse(); });
+  }
+
   private typed(y: number): string {
     const line = this.term.buffer.active.getLine(this.term.buffer.active.baseY + y);
     if (!line) return '';
@@ -178,13 +185,23 @@ export class Screen {
       if (!RULE.test(lines[i]!)) continue;
       if (low < 0) low = i; else { cut = i; break; }
     }
+    // Codex, in a terminal that tells it its colours, draws no rules: its box is a shaded block, with one
+    // empty shaded row above the text and one below, which stand where the rules would.
+    if (cut < 0) {
+      low = -1;
+      for (let i = last; i >= Math.max(0, last - 14) && low < 0; i--) if (this.shaded(i)) low = i;
+      if (low < 0) return null;
+      cut = low;
+      while (cut > 0 && low - cut < 40 && this.shaded(cut - 1)) cut--;
+      if (low - cut < 2 || !lines[cut + 1]!.startsWith('›')) return null;
+    }
     if (cut < 0) return null; // no recognizable box: leave the pane alone
     let text = '';
     for (let y = cut + 1; y < low; y++) text += this.typed(y);
-    const empty = low - cut === 2 && !text.replace(/^\s*[❯>›]/, '').replace(/[█▌▏│]/g, '').trim();
+    const empty = low - cut === 2 && !text.replace(/^\s*[❯>›]/, '').replace(/[█▌▏│\u2800-\u28ff]/g, '').trim();
     // Down to the last row with anything on it, not the bottom of the screen: an agent that draws from the
     // top (Antigravity, or Claude Code in a fresh terminal) leaves empty rows under its footer.
-    const hint = empty ? lines[cut + 1]!.replace(/^\s*[❯>›]/, '').replace(/[█▌▏│]/g, '').trim().slice(0, 300) : '';
+    const hint = empty ? lines[cut + 1]!.replace(/^\s*[❯>›]/, '').replace(/[█▌▏│\u2800-\u28ff]/g, '').trim().slice(0, 300) : '';
     return { rows: last - cut + 1, blank, foot: last - low, empty, ...(hint ? { hint } : {}) };
   }
 

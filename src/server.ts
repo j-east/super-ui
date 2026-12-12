@@ -1285,6 +1285,14 @@ server.on('upgrade', (req, sock, head) => {
       else if (m.type === 'close-tab') closeTab(tab.id, true);
       else if (m.type === 'redraw') tab.redraw();
       else if (m.type === 'send-queued') tab.sendQueuedNow();
+      else if (m.type === 'detach-lane') {
+        // A lane leaves the session that opened it and becomes a tab of its own. Its agent keeps running.
+        if (tab.lane && tab.group !== tab.id) {
+          tab.group = tab.id; tab.lane = ''; tab.charter = '';
+          toWindow(win, { type: 'tab-group', tab: tab.id, group: tab.id, lane: '' });
+          scheduleAutosave();
+        }
+      }
       else if (m.type === 'move-tab' && typeof m.to === 'string') { for (const t of windowTabs(win).filter((x) => x.group === tab.group)) moveTab(t, m.to.slice(0, 64)); } // a tab moves with its lanes
     });
     ws.on('close', () => {

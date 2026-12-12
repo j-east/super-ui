@@ -14,7 +14,7 @@ export interface WelcomeInfo {
   claude: { path: string; version: string } | null;
   /** Whether Google Antigravity's CLI (`agy`) is installed, so the start screen can offer it. */
   antigravity: boolean;
-  /** The same for OpenAI's Codex CLI (experimental). */
+  /** The same for OpenAI's Codex CLI (beta). */
   codex: boolean;
   /** Whether the Grok Bot desktop app is installed, so a message can be handed to it. */
   grokbot: boolean;

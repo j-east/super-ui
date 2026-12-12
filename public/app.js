@@ -87,6 +87,37 @@ const lanesEl = document.createElement('div');
 lanesEl.id = 'lanes'; lanesEl.hidden = true;
 panesEl.replaceWith(stage);
 stage.append(lanesEl, panesEl);
+/** Which agent a lane runs, as its mark (✳ Claude, ◆ Antigravity, ⬡ Codex); empty for a plain shell. */
+function agentMark(v) {
+  const m = document.createElement('span');
+  m.className = 'agent-mark ' + (v.mark.trim() ? v.agent : 'none');
+  m.textContent = v.mark.trim();
+  if (v.mark.trim()) m.title = v.agentName;
+  return m;
+}
+// Right-click a lane: move it out from under the session that opened it, or close it.
+const laneMenu = document.createElement('div');
+laneMenu.className = 'send-to-menu'; laneMenu.hidden = true;
+document.body.append(laneMenu);
+document.addEventListener('click', () => { laneMenu.hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') laneMenu.hidden = true; });
+window.addEventListener('resize', () => { laneMenu.hidden = true; });
+function laneMenuAt(e, v) {
+  e.preventDefault(); e.stopPropagation();
+  laneMenu.replaceChildren();
+  const item = (label, title, run) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.title = title;
+    b.onclick = () => { laneMenu.hidden = true; run(); };
+    laneMenu.append(b);
+  };
+  item('Move out as its own tab', `"${v.lane}" leaves this session and gets its own row in the tab list. ${v.agentName} keeps running; nothing is restarted.`, () => send({ type: 'detach-lane', tab: v.id }));
+  item('Close lane', 'Close this lane (ends its shell)', () => send({ type: 'close-tab', tab: v.id }));
+  laneMenu.hidden = false;
+  laneMenu.style.left = `${Math.max(8, Math.min(e.clientX, window.innerWidth - laneMenu.offsetWidth - 8))}px`;
+  laneMenu.style.top = `${Math.max(8, Math.min(e.clientY, window.innerHeight - laneMenu.offsetHeight - 8))}px`;
+  laneMenu.style.right = 'auto'; laneMenu.style.bottom = 'auto';
+}
 function renderLanes() {
   const members = active ? groupOf(active) : [];
   const show = members.length > 1;
@@ -102,6 +133,7 @@ function renderLanes() {
     const name = document.createElement('span');
     name.className = 'lane-name';
     name.textContent = v.lane || 'main';
+    name.prepend(agentMark(v));
     const what = document.createElement('span');
     what.className = 'lane-what';
     what.textContent = tabLabel(v) || '';
@@ -110,6 +142,7 @@ function renderLanes() {
     close.onclick = (e) => { e.stopPropagation(); send({ type: 'close-tab', tab: v.id }); };
     c.title = `${v.lane ? `Lane: ${v.lane}` : 'The session that opened these lanes'}${tabLabel(v) ? `\n${tabLabel(v)}` : ''}`;
     c.onclick = () => activate(v.id);
+    if (v.lane) c.oncontextmenu = (e) => laneMenuAt(e, v);
     c.append(dot, name, what, close);
     lanesEl.append(c);
   }
@@ -224,10 +257,11 @@ function renderTabs() {
         const d = document.createElement('span');
         d.className = 'tdot' + (x.busy ? ' busy' : '') + (x.attention === 'input' ? ' input' : x.attention ? ' done' : '');
         const nm = document.createElement('span'); nm.className = 'tlane-name'; nm.textContent = x.lane || 'session';
-        row.append(d, nm);
+        row.append(d, agentMark(x), nm);
         const what = tabLabel(x) || (x.pending ? 'starting…' : '');
         if (what) { const w = document.createElement('span'); w.className = 'tlane-what'; w.textContent = what; row.append(w); }
-        row.title = `Lane: ${x.lane || 'session'}${what ? `\n${what}` : ''}`;
+        row.title = `Lane: ${x.lane || 'session'}${x.mark.trim() ? ` (${x.agentName})` : ''}${what ? `\n${what}` : ''}\nRight-click for more`;
+        if (x.lane) row.oncontextmenu = (e) => laneMenuAt(e, x);
         row.onpointerdown = (e) => e.stopPropagation(); // a click on a lane is not the start of dragging the tab
         row.onclick = (e) => { e.stopPropagation(); activate(x.id); };
         list.append(row);
@@ -1125,6 +1159,7 @@ function onMessage(m) {
     case 'queue': v.setQueue(m.items); return;
     case 'trust-auto': v.note(m.own ? 'Folder trusted: it is one of the app\'s own, as you chose before.' : 'Folder trusted, as you chose before in this app.', 'note'); break;
     case 'auto-answer': v.note(`🌀 Lunatic mode picked: ${m.label}`, 'note lunatic-note'); break;
+    case 'tab-group': v.group = m.group ?? v.id; v.lane = m.lane ?? ''; renderTabs(); return; // a lane moved out on its own
     case 'tab-moved': // moved to another window: drop the view here, the tab lives on there
     case 'tab-closed': {
       endDrag({ cancel: true }); // never leave a drag ghost / frozen tab bar behind
