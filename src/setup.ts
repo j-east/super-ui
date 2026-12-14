@@ -1,12 +1,12 @@
 // What the welcome screen needs to know: is Claude Code installed, and which folders you used it in lately.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { WIN, DATA_DIR, INSTALL_CLAUDE, claudeCandidates } from './platform.js';
 import { cachedLabel } from './labeler.js';
 import { hasAgy, hasCodex, hasGrokBot } from './installed.js';
 import { parseLine, projectDirFor } from './transcript.js';
+import { DEFAULT_DIR, configDirs, projectsDir } from './accounts.js';
 
 export interface WelcomeInfo {
   /** The command the Install button types. */
@@ -22,7 +22,8 @@ export interface WelcomeInfo {
   /** Past Claude sessions that are not open in any tab, newest first. */
   sessions: PastSession[];
 }
-export interface PastSession { id: string; cwd: string; title: string; at: number }
+/** `configDir`: the account whose log this is, when it is not the default one (it is resumed under the same account). */
+export interface PastSession { id: string; cwd: string; title: string; at: number; configDir?: string }
 
 
 // ---------- finding claude ----------
@@ -63,7 +64,15 @@ function version(bin: string): Promise<string> {
 }
 
 // ---------- recent folders ----------
-const PROJECTS = path.join(os.homedir(), '.claude', 'projects');
+/** Every account's project folders (each holds one folder's session logs), as full paths. */
+async function projectFolders(): Promise<{ dir: string; d: string; configDir: string }[]> {
+  const all = await Promise.all(configDirs().map(async (configDir) => {
+    const root = projectsDir(configDir);
+    const names = await fs.promises.readdir(root).catch(() => [] as string[]);
+    return names.map((d) => ({ dir: path.join(root, d), d, configDir }));
+  }));
+  return all.flat();
+}
 const SCRATCH = /^(\/private)?\/(tmp|var\/folders)\//;
 
 /** The folder a session ran in, from the head of its log (the directory name itself is a lossy encoding). */
@@ -81,12 +90,10 @@ async function cwdOf(file: string): Promise<string | null> {
 /** Folders of your most recent Claude Code sessions, newest first. */
 export async function recentFolders(limit = 6): Promise<WelcomeInfo['recents']> {
   const stat = (p: string) => fs.promises.stat(p).catch(() => null);
-  let dirs: string[];
-  try { dirs = await fs.promises.readdir(PROJECTS); } catch { return []; }
-  const ranked = (await Promise.all(dirs.map(async (d) => ({ d, at: (await stat(path.join(PROJECTS, d)))?.mtimeMs ?? 0 }))))
+  const dirs = await projectFolders();
+  const ranked = (await Promise.all(dirs.map(async (x) => ({ ...x, at: (await stat(x.dir))?.mtimeMs ?? 0 }))))
     .sort((a, b) => b.at - a.at).slice(0, limit * 3);
-  const found = await Promise.all(ranked.map(async ({ d }) => {
-    const dir = path.join(PROJECTS, d);
+  const found = await Promise.all(ranked.map(async ({ dir }) => {
     const files = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith('.jsonl'));
     const stats = await Promise.all(files.map(async (f) => ({ f, at: (await stat(path.join(dir, f)))?.mtimeMs ?? 0 })));
     const newest = stats.sort((a, b) => b.at - a.at)[0];
@@ -122,20 +129,21 @@ const oneLine = (t: string, n: number) => { const x = t.replace(/\s+/g, ' ').tri
  */
 export async function pastSessions(open: Set<string>, limit = 12, folders: string[] = []): Promise<PastSession[]> {
   const stat = (p: string) => fs.promises.stat(p).catch(() => null);
-  let dirs: string[];
-  try { dirs = await fs.promises.readdir(PROJECTS); } catch { return []; }
+  const dirs = await projectFolders();
   // `folders`: only sessions started in those project folders (a workspace's own).
   const only = folders.length ? new Set(folders.map((f) => path.basename(projectDirFor(f)))) : null;
-  const ranked = (await Promise.all(dirs.map(async (d) => ({ d, at: (await stat(path.join(PROJECTS, d)))?.mtimeMs ?? 0 }))))
+  const ranked = (await Promise.all(dirs.map(async (x) => ({ ...x, at: (await stat(x.dir))?.mtimeMs ?? 0 }))))
     .sort((a, b) => b.at - a.at).filter((x, i) => (only ? only.has(x.d) : i < 25));
-  const files = (await Promise.all(ranked.map(async ({ d }) => {
-    const dir = path.join(PROJECTS, d);
+  const files = (await Promise.all(ranked.map(async ({ dir, configDir }) => {
     const names = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith('.jsonl'));
-    return Promise.all(names.map(async (f) => ({ file: path.join(dir, f), id: f.slice(0, -6), at: (await stat(path.join(dir, f)))?.mtimeMs ?? 0 })));
+    return Promise.all(names.map(async (f) => ({ file: path.join(dir, f), id: f.slice(0, -6), configDir, at: (await stat(path.join(dir, f)))?.mtimeMs ?? 0 })));
   }))).flat().filter((f) => !open.has(f.id)).sort((a, b) => b.at - a.at).slice(0, limit * 5);
   const out: PastSession[] = [];
+  const seen = new Set<string>(); // a conversation carried to another account is in both: the newer copy is the one to resume
   for (const f of files) {
     if (out.length >= limit) break;
+    if (seen.has(f.id)) continue;
+    seen.add(f.id);
     const head = await readPart(f.file, false);
     const text = head.join('\n');
     if (/"entrypoint":"sdk-/.test(text)) continue; // a script's run, not a conversation of yours
@@ -149,7 +157,7 @@ export async function pastSessions(open: Set<string>, limit = 12, folders: strin
     }
     if (!title) title = (head.flatMap(parseLine).find((e) => e.kind === 'user') as { text: string } | undefined)?.text ?? '';
     if (!title.trim()) continue;
-    out.push({ id: f.id, cwd, title: oneLine(title, 80), at: f.at });
+    out.push({ id: f.id, cwd, title: oneLine(title, 80), at: f.at, ...(f.configDir !== DEFAULT_DIR ? { configDir: f.configDir } : {}) });
   }
   return out;
 }

@@ -2,9 +2,9 @@
 // `claude` process is running as its child (and in which directory).
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { WIN } from './platform.js';
+import { sessionsDir } from './accounts.js';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -132,10 +132,10 @@ function processList(fresh = false): Promise<Proc[]> {
   return listCache.out;
 }
 
-/** Folder Claude Code says a running claude is in (its own ~/.claude/sessions/<pid>.json). */
-function sessionCwd(pid: number): string | null {
+/** Folder Claude Code says a running claude is in (its own <config dir>/sessions/<pid>.json). */
+function sessionCwd(pid: number, configDir: string): string | null {
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'sessions', `${pid}.json`), 'utf8'));
+    const d = JSON.parse(fs.readFileSync(path.join(sessionsDir(configDir), `${pid}.json`), 'utf8'));
     return typeof d.cwd === 'string' ? d.cwd : null;
   } catch { return null; }
 }
@@ -156,7 +156,8 @@ export class ProcWatch {
   private stopped = false;
 
   /** `lastOutputAt`: when the pty last printed anything. */
-  constructor(private shellPid: number, private ev: ProcWatchEvents, private lastOutputAt: () => number) {}
+  /** `configDir`: the Claude Code configuration directory the tab's sessions run under ('' for the default). */
+  constructor(private shellPid: number, private ev: ProcWatchEvents, private lastOutputAt: () => number, private configDir: () => string = () => '') {}
 
   start(): void { this.timer = setInterval(() => void this.tick(), 700); void this.tick(); }
   stop(): void { this.stopped = true; clearInterval(this.timer); }
@@ -218,8 +219,8 @@ export class ProcWatch {
       if (found.length) {
         // Windows can show more than one (a launcher and the real one): the one Claude Code itself
         // recorded is the session's; give it a few looks to appear before settling for the first.
-        const child = found.find((p) => sessionCwd(p.pid)) ?? (found.length === 1 || ++this.tries > 6 ? found[0]! : null);
-        const cwd = !child ? null : WIN ? sessionCwd(child.pid) ?? this.lastCwd : await lsofCwd(child.pid);
+        const child = found.find((p) => sessionCwd(p.pid, this.configDir())) ?? (found.length === 1 || ++this.tries > 6 ? found[0]! : null);
+        const cwd = !child ? null : WIN ? sessionCwd(child.pid, this.configDir()) ?? this.lastCwd : await lsofCwd(child.pid);
         if (this.stopped) return;
         if (child && cwd) { this.tries = 0; this.claude = { pid: child.pid, cwd, startedAt: Date.now(), args: child.args, kind: kindOf(child) }; this.ev.claudeStart(this.claude); }
         else this.checkedAt = 0; // just starting; retry next tick

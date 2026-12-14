@@ -19,7 +19,9 @@ export interface WorkspaceTab { cwd: string; sessionId: string | null; title: st
   /** 'steward' when the Steward opened the tab. */
   by?: string;
   /** The agent the session belongs to, when it is not Claude Code ('agy': Antigravity, 'codex': Codex). It decides how the session is resumed. */
-  agent?: string }
+  agent?: string;
+  /** The Claude Code configuration directory (account) the session runs under, when it is not the default one. */
+  configDir?: string }
 /** `auto`: the app named it (from the project folder); it has not been renamed by you. */
 export interface Workspace { name: string; savedAt: string; createdAt?: string; auto?: boolean; active: number; tabs: WorkspaceTab[] }
 export interface WorkspaceInfo { name: string; savedAt: string; createdAt: string; auto: boolean; tabs: number; titles: string[]; folders: string[]; covered: boolean;
@@ -151,7 +153,7 @@ export function listWorkspaces(): WorkspaceInfo[] {
   return all.map((w) => ({ name: w.name, savedAt: w.savedAt, createdAt: w.createdAt ?? w.savedAt, auto: !!w.auto, tabs: w.tabs.length,
     titles: w.tabs.map((t) => t.label?.label || t.title), folders: [...new Set(w.tabs.map((t) => t.cwd))],
     file: fileFor(w.name),
-    sessions: w.tabs.map((t) => ({ title: t.label?.label || t.title, log: !t.sessionId ? '' : t.agent === 'agy' ? agyTranscript(t.sessionId) : t.agent === 'codex' ? codexTranscript(t.sessionId) ?? '' : path.join(projectDirFor(t.cwd), `${t.sessionId}.jsonl`) })),
+    sessions: w.tabs.map((t) => ({ title: t.label?.label || t.title, log: !t.sessionId ? '' : t.agent === 'agy' ? agyTranscript(t.sessionId) : t.agent === 'codex' ? codexTranscript(t.sessionId) ?? '' : path.join(projectDirFor(t.cwd, t.configDir), `${t.sessionId}.jsonl`) })),
     covered: SAFETY_NAME.test(w.name) && w.tabs.every((t) => !t.sessionId || owned.has(t.sessionId)) }))
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }

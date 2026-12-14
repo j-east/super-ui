@@ -1,9 +1,9 @@
 // Follows a Claude Code session transcript (~/.claude/projects/<cwd-slug>/<session>.jsonl)
 // and turns raw JSONL lines into display entries for the rendered pane.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { dirOf, projectsDir, sessionsDir } from './accounts.js';
 
 export type Entry =
   | { kind: 'user'; id: string; text: string }
@@ -25,16 +25,15 @@ const TAIL_MAX_BYTES = 64 * 1024 * 1024;
 const CHUNK_BYTES = 4 * 1024 * 1024; // read at most this much per tick, so other tabs keep flowing
 const MAX_ENTRIES = 3000;            // kept (and sent to the page) per tab
 
-const PROJECTS = path.join(os.homedir(), '.claude', 'projects');
-
-export function projectDirFor(cwd: string): string {
-  return path.join(PROJECTS, cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+/** Where an account keeps the session logs of one folder. `configDir`: the account's directory ('' or none: the default). */
+export function projectDirFor(cwd: string, configDir?: string | null): string {
+  return path.join(projectsDir(configDir), cwd.replace(/[^a-zA-Z0-9]/g, '-'));
 }
 
-/** Session a running claude process is on, from Claude Code's own ~/.claude/sessions/<pid>.json (tracks /resume, /clear). */
-export function sessionIdForPid(pid: number): string | null {
+/** Session a running claude process is on, from Claude Code's own <config dir>/sessions/<pid>.json (tracks /resume, /clear). */
+export function sessionIdForPid(pid: number, configDir?: string | null): string | null {
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'sessions', `${pid}.json`), 'utf8'));
+    const d = JSON.parse(fs.readFileSync(path.join(sessionsDir(configDir), `${pid}.json`), 'utf8'));
     return typeof d.sessionId === 'string' ? d.sessionId : null;
   } catch { return null; }
 }
@@ -45,21 +44,24 @@ const missed = new Map<string, number>(); // id -> when a full search last faile
  * Transcript file for a session id. A resumed session keeps writing to the project folder it
  * was first created in, which may not be the folder claude was started from.
  */
-export function findTranscript(id: string, preferDir?: string): string | null {
-  const hit = found.get(id);
+export function findTranscript(id: string, preferDir?: string, configDir?: string | null): string | null {
+  // The same session id can be in two accounts (a conversation carried over), so each account is remembered apart.
+  const key = `${dirOf(configDir)}\0${id}`;
+  const hit = found.get(key);
   if (hit && fs.existsSync(hit)) return hit;
   if (preferDir && fs.existsSync(path.join(preferDir, `${id}.jsonl`))) {
-    const f = path.join(preferDir, `${id}.jsonl`); found.set(id, f); return f;
+    const f = path.join(preferDir, `${id}.jsonl`); found.set(key, f); return f;
   }
   // Brand-new session without a transcript yet: don't rescan every project folder 3x a second.
-  if (Date.now() - (missed.get(id) ?? 0) < 5000) return null;
+  if (Date.now() - (missed.get(key) ?? 0) < 5000) return null;
+  const projects = projectsDir(configDir);
   const dirs: string[] = [];
-  try { dirs.push(...fs.readdirSync(PROJECTS).map((d) => path.join(PROJECTS, d))); } catch { /* no projects yet */ }
+  try { dirs.push(...fs.readdirSync(projects).map((d) => path.join(projects, d))); } catch { /* no projects yet */ }
   for (const d of dirs) {
     const f = path.join(d, `${id}.jsonl`);
-    if (fs.existsSync(f)) { found.set(id, f); missed.delete(id); return f; }
+    if (fs.existsSync(f)) { found.set(key, f); missed.delete(key); return f; }
   }
-  missed.set(id, Date.now());
+  missed.set(key, Date.now());
   return null;
 }
 
@@ -242,7 +244,8 @@ export class TranscriptFollower {
     private locate?: () => { file: string | null } | null, private makeParser: () => (line: string) => Entry[] = () => parseLine) {
     this.adoptedAt = since;
     this.parse = makeParser();
-    if (resume) { this.file = findTranscript(resume, dir) ?? path.join(dir, `${resume}.jsonl`); this.seek(this.file); }
+    // `dir` is <config dir>/projects/<folder>: a resumed session is looked for in that same account.
+    if (resume) { this.file = findTranscript(resume, dir, dir ? path.dirname(path.dirname(dir)) : null) ?? path.join(dir, `${resume}.jsonl`); this.seek(this.file); }
   }
 
   start(): void {

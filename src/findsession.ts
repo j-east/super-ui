@@ -4,11 +4,11 @@
 // it can search what was actually said. Its only output is a short list of session ids, and only ids
 // from the candidate list are accepted.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { agent } from './labeler.js';
 import { pastSessions, type PastSession } from './setup.js';
 import { projectDirFor } from './transcript.js';
+import { configDirs, projectsDir } from './accounts.js';
 
 export interface Found extends PastSession { why: string }
 
@@ -26,7 +26,8 @@ const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 export async function findSessions(query: string, folders: string[]): Promise<Found[] | null> {
   const all = await pastSessions(new Set(), 150, folders);
   if (!all.length) return [];
-  const dirs = folders.length ? folders.map(projectDirFor).filter((d) => fs.existsSync(d)) : [path.join(os.homedir(), '.claude', 'projects')];
+  // Every account's logs: a session is found whichever account it ran under.
+  const dirs = (folders.length ? configDirs().flatMap((c) => folders.map((f) => projectDirFor(f, c))) : configDirs().map((c) => projectsDir(c))).filter((d) => fs.existsSync(d));
   if (!dirs.length) return [];
   const input = `Looking for: ${query.slice(0, 500)}\n\nLog folders:\n${dirs.join('\n')}\n\nCandidate sessions (newest first):\n` +
     all.map((s) => `${s.id} | ${day(s.at)} | ${path.basename(s.cwd)} | ${s.title}`).join('\n');

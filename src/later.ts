@@ -24,6 +24,8 @@ export interface LaterItem {
   lane?: string; charter?: string;
   /** Set when the session is not Claude Code's ('agy': Antigravity), so reopening resumes it the right way. */
   agent?: string;
+  /** The account (Claude Code configuration directory) it ran under, when not the default one. */
+  configDir?: string;
 }
 
 const FILE = path.join(DATA_DIR, 'later.json');
@@ -52,7 +54,7 @@ export function addLater(rec: WorkspaceTab, workspace: string, left = ''): strin
   items.push({ id, sessionId: rec.sessionId, cwd: rec.cwd,
     label: (rec.label?.label || rec.title || path.basename(rec.cwd)).slice(0, 80), summary: (rec.label?.summary ?? '').slice(0, 400),
     left: left.slice(0, 300), closedAt: Date.now(), workspace,
-    ...(rec.lane ? { lane: rec.lane, charter: rec.charter } : {}), ...(rec.agent ? { agent: rec.agent } : {}) });
+    ...(rec.lane ? { lane: rec.lane, charter: rec.charter } : {}), ...(rec.agent ? { agent: rec.agent } : {}), ...(rec.configDir ? { configDir: rec.configDir } : {}) });
   if (items.length > MAX) items = items.sort((a, b) => a.closedAt - b.closedAt).slice(-MAX);
   save();
   return id;

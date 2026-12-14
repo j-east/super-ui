@@ -35,6 +35,7 @@ import { findSessions } from './findsession.js';
 import { sessionText } from './steward.js';
 import { findTranscript, parseLine, projectDirFor, type Entry } from './transcript.js';
 import { addLater, digestLater, laterFor, takeLater, pruneOpen, renameLater, reviewTabs, wrapUp, wrapDone } from './later.js';
+import { configDirs } from './accounts.js';
 import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, suspect, restoreVersion, acceptAsIs, SAFETY_NAME, type WorkspaceTab } from './workspaces.js';
 
 // Works from src/ (tsx) and build/ (compiled): both sit one level below the repo root.
@@ -751,7 +752,7 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
     }
     const it = laterFor(ws).find((i) => `C${i.id}` === handle);
     if (!it) return err(`No session ${handle}. Call list_sessions for the current handles.`);
-    const file = it.agent === 'agy' || it.agent === 'codex' ? null : findTranscript(it.sessionId);
+    const file = it.agent === 'agy' || it.agent === 'codex' ? null : findTranscript(it.sessionId, undefined, it.configDir);
     let entries: Entry[] = it.agent === 'agy' ? agyEntries(it.sessionId) : it.agent === 'codex' ? codexEntries(it.sessionId) : [];
     try { if (file) entries = fs.readFileSync(file, 'utf8').split('\n').flatMap(parseLine); } catch { /* unreadable */ }
     return { text: `${sessionText(it.label, entries)}\n\nState: closed${it.outcome ? `\nDigest: ${it.outcome}` : ''}${(it.loose ?? []).map((l) => `\nLoose end: ${l}`).join('')}` };
@@ -930,7 +931,7 @@ function workspaceFor(cwd: string): string | null {
   // A workspace of a folder above claims this one only while it has no conversations of its own: a folder
   // you have already worked in is its own project, and gets its own window.
   let own = false;
-  try { own = fs.readdirSync(projectDirFor(c)).some((n) => n.endsWith('.jsonl')); } catch { /* never used with Claude Code */ }
+  for (const d of configDirs()) try { own ||= fs.readdirSync(projectDirFor(c, d)).some((n) => n.endsWith('.jsonl')); } catch { /* never used with Claude Code */ }
   return own ? null : list.find((w) => w.folders.some((f) => within(c, norm(f))))?.name ?? null;
 }
 

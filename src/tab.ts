@@ -84,6 +84,8 @@ export class Tab {
   lane = '';
   charter = '';
   /** Started pure: no skills, plugins, MCP servers or instruction files, and nothing from the app either (no note, tools, charter or preamble). */
+  /** The Claude Code configuration directory this tab's sessions run under (its account); '' for the default one. */
+  configDir = '';
   pure = false;
   /** A lane a session opened and asked to hear back from: that session's tab id. Each time this lane's turn ends, it is told. */
   reportTo = '';
@@ -133,7 +135,8 @@ export class Tab {
         this.codex?.release();
         this.codex = p.kind === 'codex' ? new CodexLocator(p.cwd, p.args, p.startedAt - 3000) : null;
         if (this.agy) agyRefresh(projectRoot(p.cwd)); // a project you connected: keep its plugin current
-        const dir = projectDirFor(p.cwd);
+        const home = this.configDir;
+        const dir = projectDirFor(p.cwd, home);
         const events = {
           reset: (file: string, entries: Entry[]) => {
             this.emit({ type: 'transcript-reset', file: path.basename(file), entries });
@@ -151,8 +154,8 @@ export class Tab {
         this.follower = this.agy ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.agy.locate, agyParser)
           : this.codex ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.codex.locate, codexParser)
           : new TranscriptFollower(dir, p.startedAt - 3000, events, resumedSessionId(dir, p.args), () => {
-            const id = sessionIdForPid(p.pid);
-            return id ? { file: findTranscript(id, dir) } : null;
+            const id = sessionIdForPid(p.pid, home);
+            return id ? { file: findTranscript(id, dir, home) } : null;
           });
         this.emit({ type: 'transcript-reset', file: null, entries: [] });
         this.setLabel(null);
@@ -164,7 +167,7 @@ export class Tab {
         this.emit(this.modeMsg());
       },
       claudeStop: () => { this.follower?.stop(); this.dialogAt = -1; this.emit(this.modeMsg()); },
-    }, () => this.shell.lastOutputAt);
+    }, () => this.shell.lastOutputAt, () => this.configDir);
     this.watch.start();
     this.timer = setInterval(() => this.tick(), 300);
   }
@@ -256,8 +259,8 @@ export class Tab {
     const f = this.follower?.snapshot().file;
     if (this.agent === 'agy') return (c ? this.agy?.current() : null) ?? (f ? agyIdOf(f) : null);
     if (this.agent === 'codex') return (c ? this.codex?.current() : null) ?? (f ? codexIdOf(f) : null);
-    const live = c ? sessionIdForPid(c.pid) : null;
-    if (live && findTranscript(live)) return live;
+    const live = c ? sessionIdForPid(c.pid, this.configDir) : null;
+    if (live && findTranscript(live, undefined, this.configDir)) return live;
     return f ? path.basename(f, '.jsonl') : null;
   }
   /** Same summary line the UI shows: AI title, else one you set, else your first message. */
