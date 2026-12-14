@@ -550,6 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
   @objc func redraw(_ s: Any?) { keyPane?.js("window.cp?.redraw()") }
   @objc func reload(_ s: Any?) { keyPane?.web.reload() }
   @objc func saveWorkspace(_ s: Any?) { keyPane?.js("window.cp?.saveWorkspace()") }
+  @objc func openAccounts(_ s: Any?) { keyPane?.js("window.cp?.openAccounts()") }
   @objc func openWorkspace(_ s: Any?) { keyPane?.js("window.cp?.openWorkspaceMenu()") }
 
   func closed(_ p: PaneWindow) {
@@ -612,6 +613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     _ = add(name, [
       item("About \(name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
       item("Install Terminal Command…", #selector(installCommand(_:)), ""),
+      item("Accounts…", #selector(openAccounts(_:)), ""),
       .separator(),
       item("Hide \(name)", #selector(NSApplication.hide(_:)), "h"),
       item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

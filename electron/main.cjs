@@ -229,6 +229,7 @@ function buildMenu() {
       { type: 'separator' },
       { label: 'Save Workspace…', accelerator: MAC ? 'Cmd+Alt+S' : 'Ctrl+Shift+S', click: cp('saveWorkspace()') },
       { label: 'Open Workspace…', accelerator: MAC ? 'Cmd+Alt+O' : 'Ctrl+Shift+O', click: cp('openWorkspaceMenu()') },
+      { label: 'Accounts…', click: cp('openAccounts()') },
       { type: 'separator' },
       { label: 'Close Tab', accelerator: k('W'), click: () => void closeTab() },
       { label: 'Reopen Closed Tab', accelerator: MAC ? 'Cmd+Shift+T' : 'Ctrl+Shift+Z', click: cp('reopenTab()') },
