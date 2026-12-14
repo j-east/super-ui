@@ -9,6 +9,7 @@ import { initInbox } from './inbox.js';
 import { initRegistrar } from './registrar.js';
 import { initLater } from './later.js';
 import { initAccounts, setAccounts, accountError, openAccounts, accountsOn, fillAccountSelect, accountMark, accountName, limitNote, loginNote } from './accounts.js';
+import { pickerOn, tabAccountName } from './accounts.js';
 
 const $ = (id) => document.getElementById(id);
 // Hosted by the native app? (WKWebView script bridge) Otherwise a plain browser window.
@@ -392,7 +393,7 @@ function showTabCard(t, v, n) {
     const state = v.mode !== 'claude' ? 'Shell' : v.attention === 'input' ? 'Waiting for you'
       : v.busy ? 'Working…' : v.attention ? 'Finished' : 'Ready';
     if (v.by === 'steward') tabCard.append(row('tc-title', '✦ Opened by the Steward'));
-    if (accountsOn() && v.agent === 'claude') tabCard.append(row('tc-title', `Account: ${accountName(v.configDir)}`));
+    if (v.agent === 'claude' ? accountsOn() : pickerOn(v.agent)) tabCard.append(row('tc-title', `Account: ${tabAccountName(v)}`));
     tabCard.append(row('tc-meta', `${state}${v.mode === 'claude' && v.agent !== 'claude' ? ` · ${v.agentName}${v.agent === 'codex' ? ' (beta)' : ''}` : ''} · ${v.tilde(v.cwd)}${n <= 9 ? ` · ⌘${n}` : ''}`));
     tabCard.hidden = false;
     const r = t.getBoundingClientRect();
@@ -633,7 +634,8 @@ function openLaneForm(v) {
   sel.onchange = () => {
     const name = sel.selectedOptions[0].text.slice(2);
     q('.ln-pure-l').hidden = sel.value === 'agy'; // Antigravity has no pure start
-    q('.ln-account-l').hidden = !accountsOn() || sel.value !== 'claude'; // accounts are Claude logins
+    q('.ln-account-l').hidden = !pickerOn(sel.value); // only for an agent with more than one account
+    fillAccountSelect(q('.ln-account'), sel.value);
     fillLaneModels();
     const pure = sel.value !== 'agy' && q('.ln-pure').checked;
     q('.ln-prompt').placeholder = pure ? 'Optional for a pure session: leave it empty to open the agent and drive it yourself.' : 'The task, written as you would say it to a fresh session: it has none of this conversation.';
@@ -644,7 +646,7 @@ function openLaneForm(v) {
   q('.ln-pure').onchange = sel.onchange;
   sel.onchange();
   q('.ln-model-sel').onchange = () => { const other = q('.ln-model-sel').value === '\u0000other'; q('.ln-model').hidden = !other; if (other) q('.ln-model').focus(); };
-  fillAccountSelect(q('.ln-account'));
+  fillAccountSelect(q('.ln-account'), sel.value);
   send({ type: 'accounts-get' }); // open tabs and limits per account, as they are now
   send({ type: 'lane-models' }); // the list is read fresh each time the form opens
   if (!laneDlg.open) laneDlg.showModal();
@@ -665,7 +667,7 @@ function openLaneForm(v) {
     const model = q('.ln-model-sel').value === '\u0000other' ? q('.ln-model').value.trim() : q('.ln-model-sel').value;
     if (model && !/^[\w.:/\-[\]]{1,80}$/.test(model)) { toast('A model name has letters, digits and . _ : / - only.'); q('.ln-model').focus(); return; }
     try { localStorage.setItem('laneAgent', agent); } catch { /* private mode */ }
-    send({ type: 'new-lane', tab: laneDlg.dataset.tab, lane, charter: q('.ln-charter').value.trim(), prompt, agent, model, pure, ...(agent === 'claude' && accountsOn() ? { account: q('.ln-account').value } : {}) });
+    send({ type: 'new-lane', tab: laneDlg.dataset.tab, lane, charter: q('.ln-charter').value.trim(), prompt, agent, model, pure, ...(pickerOn(agent) ? { account: q('.ln-account').value } : {}) });
     close();
   };
   q('.ln-go').onclick = go;
@@ -1271,7 +1273,7 @@ function onMessage(m) {
   if (m.type === 'workspaces') { workspaces.setList(m.list); setWelcomeWorkspaces(m.list); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'inbox') { inbox.setItems(m.items); return; }
   if (m.type === 'lane-models') { laneModels = m.models ?? laneModels; if (laneDlg.open) fillLaneModels(); return; }
-  if (m.type === 'accounts') { setAccounts(m); if (laneDlg.open) { fillAccountSelect(laneDlg.querySelector('.ln-account')); laneDlg.querySelector('.ln-account-l').hidden = !accountsOn() || laneDlg.querySelector('.ln-agent').value !== 'claude'; } return; }
+  if (m.type === 'accounts') { setAccounts(m); if (laneDlg.open) { const ag = laneDlg.querySelector('.ln-agent').value; fillAccountSelect(laneDlg.querySelector('.ln-account'), ag); laneDlg.querySelector('.ln-account-l').hidden = !pickerOn(ag); } return; }
   if (m.type === 'account-error') { accountError(m.text); return; }
   if (m.type === 'later') { later.setItems(m.items, m.scheduling); return; }
   if (m.type === 'cleanup') { later.setRows(m.rows); return; }
@@ -1323,7 +1325,7 @@ function onMessage(m) {
   }
   const v = views.get(m.tab);
   if (!v) return;
-  if (m.type === 'mode') v.configDir = m.configDir ?? ''; // the account it runs under ('' is the main one)
+  if (m.type === 'mode') { v.configDir = m.configDir ?? ''; v.agentDir = m.agentDir ?? ''; } // the account it runs under ('' is the main one)
   if (m.type === 'account-login') { v.logInner.querySelector('.acct-login')?.remove(); v.logInner.append(loginNote(m)); v.logEl.scrollTop = v.logEl.scrollHeight; return; }
   if (m.type === 'account-limit') { v.logInner.querySelector('.acct-limit:not(.acct-login)')?.remove(); v.logInner.append(limitNote(m)); v.logEl.scrollTop = v.logEl.scrollHeight; return; }
   switch (m.type) {

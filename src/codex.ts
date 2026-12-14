@@ -9,12 +9,10 @@
 // lines (turn_context, world_state, token_usage_record). Codex also keeps a SQLite index of its threads
 // (state_*.sqlite); the log file is enough here.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { Entry } from './transcript.js';
+import { dataDirs } from './accounts.js';
 
-const HOME = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
-const SESSIONS = path.join(HOME, 'sessions');
 const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const RESULT_LIMIT = 6000;
 
@@ -26,12 +24,18 @@ export function codexIdOf(file: string): string | null {
 /** Logs under sessions/, newest first (folder and file names sort by date). `days`: only the newest that many day folders. */
 function logs(days = Infinity): string[] {
   const ls = (dir: string, ok: RegExp) => { try { return fs.readdirSync(dir).filter((n) => ok.test(n)).sort().reverse().map((n) => path.join(dir, n)); } catch { return []; } };
+  // Every Codex account (accounts.ts) is a Codex home with its own sessions/: all of them are looked in.
+  const homes = dataDirs('codex');
   const out: string[] = [];
-  for (const y of ls(SESSIONS, /^\d+$/)) for (const m of ls(y, /^\d+$/)) for (const d of ls(m, /^\d+$/)) {
-    if (days-- <= 0) return out;
-    out.push(...ls(d, /^rollout-.*\.jsonl$/));
+  for (const home of homes) {
+    let left = days;
+    walk: for (const y of ls(path.join(home, 'sessions'), /^\d+$/)) for (const m of ls(y, /^\d+$/)) for (const d of ls(m, /^\d+$/)) {
+      if (left-- <= 0) break walk;
+      out.push(...ls(d, /^rollout-.*\.jsonl$/));
+    }
   }
-  return out;
+  // A log's name starts with its time, so names put several accounts' logs in order.
+  return homes.length > 1 ? out.sort((a, b) => path.basename(b).localeCompare(path.basename(a))) : out;
 }
 
 /** The log of one session, wherever its day folder is. */

@@ -13,7 +13,7 @@ import { projectRoot } from './registrar.js';
 import { Screen, type Bottom, type Dialog } from './screen.js';
 import { isOwnFolder, isTrusted, rememberTrust } from './prefs.js';
 import { cachedLabel, maybeLabel, type Label } from './labeler.js';
-import { startedUnder, loginExpiredOf } from './accounts.js';
+import { startedUnder, loginExpiredOf, accountOfLog } from './accounts.js';
 import { TranscriptFollower, projectDirFor, resumedSessionId, sessionIdForPid, findTranscript, type Entry } from './transcript.js';
 
 export type Emit = (msg: Record<string, unknown>) => void;
@@ -86,6 +86,8 @@ export class Tab {
   charter = '';
   /** The Claude Code configuration directory this tab's sessions run under (its account); '' for the main one. */
   configDir = '';
+  /** The account an Antigravity or Codex session here runs under ('' is the main one): set when the app starts it, and corrected from where its log turns out to be. */
+  agentDir = '';
   /** Started pure: no skills, plugins, MCP servers or instruction files, and nothing from the app either (no note, tools, charter or preamble). */
   pure = false;
   /** A lane a session opened and asked to hear back from: that session's tab id. Each time this lane's turn ends, it is told. */
@@ -140,6 +142,7 @@ export class Tab {
         const dir = projectDirFor(p.cwd, home);
         const events = {
           reset: (file: string, entries: Entry[]) => {
+            if (p.kind !== 'claude') { const d = accountOfLog(p.kind, file); if (d !== this.agentDir) { this.agentDir = d; this.emit(this.modeMsg()); } }
             this.emit({ type: 'transcript-reset', file: path.basename(file), entries });
             setTimeout(() => this.relabel(), 1500); // after the session id settles
           },
@@ -518,7 +521,7 @@ export class Tab {
     // `mode: 'claude'` is "an agent is running"; `agent` says which.
     // `linked`: an Antigravity tab whose project has the Registrar plugin (see agyplugin.ts).
     const linked = this.agent === 'agy' && agyConnected(projectRoot(c?.cwd ?? this.shellCwd));
-    return c ? { mode: 'claude', agent: c.kind, linked, cwd: c.cwd, configDir: this.configDir } : { mode: 'shell', agent: this.agent, linked, cwd: this.shellCwd, configDir: this.configDir };
+    return c ? { mode: 'claude', agent: c.kind, linked, cwd: c.cwd, configDir: this.configDir, agentDir: this.agentDir } : { mode: 'shell', agent: this.agent, linked, cwd: this.shellCwd, configDir: this.configDir, agentDir: this.agentDir };
   }
   /** Tell the page again what this tab runs (after its project was connected or disconnected). */
   refreshMode(): void { this.emit(this.modeMsg()); }

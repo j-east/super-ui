@@ -202,7 +202,8 @@ a login.
 **Pick one per tab.** Once a second account exists, the start screen and the **New lane** form have an
 **Account** picker: **Auto**, then each account. A tab keeps its account. Saving a workspace, reopening
 it, resuming a session, Reload and Split in two all stay on it. A lane a session opens for itself runs
-under that session's account. The picker is for Claude only; Antigravity and Codex have their own logins.
+under that session's account. Antigravity and Codex have accounts of their own, described at the end of
+this section.
 
 **Auto** gives a new session to the account with the most room: the one with the fewest open tabs, and
 an account that hit a usage limit in the last hour is avoided unless everything else is busier still. An
@@ -238,6 +239,24 @@ Three things to know. An account is a whole Claude Code setup of its own (it is 
 Resume list and Find a session look through every account's, and resume each session under the account
 it belongs to. And the app's own background work (tab labels, the Registrar, digests of closed tabs) always
 runs on the Main account.
+
+**Antigravity and Codex accounts.** The Add row in **Accounts…** has a choice of agent. An account for
+Antigravity or Codex is added the same way and gets the same picker (Auto, then each account) once that
+agent has a second one, and the same mark on its tabs. Auto for these is simpler: the logged-in account
+with the fewest open tabs. Usage limits and expired logins are not noticed for them yet.
+
+- **Codex**: the account is a folder under `~/.codex-accounts`, used as Codex's `CODEX_HOME` for the
+  sessions started on it. Not tried with two real logins yet.
+- **Antigravity** has no setting for where its login lives, so its account is a home folder of its own
+  under `~/.agy-accounts`, and `agy` alone is started with that as its home folder. Everything in your
+  real home folder is linked into it (so git, ssh and your tools work as usual for what the agent runs),
+  except `Library` and Antigravity's own `.gemini`. That means the account has its own Antigravity
+  settings, plugins and MCP servers, and anything that keeps its data in `~/Library` starts empty there.
+  On a Mac, signing in on such an account shows a "Keychain Not Found" box: press **Cancel** (not Reset
+  To Defaults), and `agy` keeps the login in the account's folder. Mac and Linux only.
+
+A session of either is resumed under the account its log is in, so workspaces, Later and reopening a
+closed tab need nothing extra.
 
 ## Get started in two minutes
 

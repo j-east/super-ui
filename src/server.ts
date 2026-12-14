@@ -20,6 +20,9 @@ import { welcomeInfo } from './setup.js';
 import { cachedLabel } from './labeler.js';
 import { WIN, DATA_DIR, INSTALL_CLAUDE, shq, cdCommand } from './platform.js';
 import { envCommand, andThen } from './platform.js';
+import { withEnv } from './platform.js';
+import { agyTranscript } from './agy.js';
+import { codexTranscript } from './codex.js';
 import { stopProcHelper, type AgentKind } from './procwatch.js';
 import { AGENTS, agentOf } from './agents.js';
 import { hasAgy, hasCodex } from './installed.js';
@@ -37,6 +40,7 @@ import { sessionText } from './steward.js';
 import { findTranscript, parseLine, projectDirFor, type Entry } from './transcript.js';
 import { DEFAULT_DIR, configDirs, accounts, accountList, hasAccounts, defaultConfigDir, knownConfigDir, pickAccount, addAccount, renameAccount, removeAccount, setDefaultAccount } from './accounts.js';
 import { accountName, limitOf, noteLimit, projectsDir, loginExpiredOf, noteLoginExpired, noteLoginBack } from './accounts.js';
+import { anyAccounts, agentAccounts, otherAccountList, pickOtherAccount, addOtherAccount, knownAgentDir, accountOfLog, agentEnv } from './accounts.js';
 import { getPref } from './prefs.js';
 import { addLater, digestLater, laterFor, takeLater, pruneOpen, renameLater, reviewTabs, wrapUp, wrapDone } from './later.js';
 import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, suspect, restoreVersion, acceptAsIs, SAFETY_NAME, type WorkspaceTab } from './workspaces.js';
@@ -193,8 +197,9 @@ function restoreTab(win: string, rec: WorkspaceTab, group?: string): Tab {
   const more = rec.role === 'steward' ? stewardArgs(win) : '';
   tab.agent = rec.role === 'steward' ? 'claude' : agentOf(rec.agent);
   const agent = AGENTS[tab.agent];
-  if (id) { resumeIds.set(tab.id, id); void tab.typeCommand(`${agent.resume(id)}${more}`, 20_000); }
-  else if (rec.claude) void tab.typeCommand(`${agent.command}${more}`, 20_000);
+  // An Antigravity or Codex session is resumed under the account its log is in.
+  if (id) { resumeIds.set(tab.id, id); void tab.typeCommand(startCmd(tab, tab.agent, `${agent.resume(id)}${more}`, accountOfSession(tab.agent, id)), 20_000); }
+  else if (rec.claude) void tab.typeCommand(startCmd(tab, tab.agent, `${agent.command}${more}`), 20_000);
   return tab;
 }
 
@@ -414,7 +419,28 @@ function chooseFolder(tab: Tab): void {
 // ---------- accounts ----------
 /** The account of every open Claude tab (running, or about to resume). */
 const openDirs = () => [...tabs.values()].filter((t) => t.agent === 'claude' && (t.claudeRunning || resumeIds.has(t.id))).map((t) => t.configDir);
-const accountsMsg = () => ({ type: 'accounts', on: hasAccounts(), list: accountList(openDirs()) });
+const openOther = (agent: 'agy' | 'codex') => [...tabs.values()].filter((t) => t.agent === agent && (t.claudeRunning || resumeIds.has(t.id))).map((t) => t.agentDir);
+// `on` and `list` are Claude's, as before; `any` and `others` cover Antigravity and Codex.
+const accountsMsg = () => ({ type: 'accounts', on: hasAccounts(), list: accountList(openDirs()), any: anyAccounts(),
+  others: { agy: otherAccountList('agy', openOther('agy')), codex: otherAccountList('codex', openOther('codex')) } });
+/** The account an Antigravity or Codex session's log is in ('' for the main one, or when it has no log). */
+function accountOfSession(agent: AgentKind, id: string): string {
+  if (agent === 'claude') return '';
+  const log = agent === 'agy' ? agyTranscript(id) : codexTranscript(id);
+  return log ? accountOfLog(agent, log) : '';
+}
+/**
+ * A command that starts Antigravity or Codex, made to run under one of that agent's accounts, which the
+ * tab then carries. `want`: an account's folder, '' for the main one, anything else for Auto (the
+ * logged-in account with the fewest open tabs). A Claude command comes back as it is: see launchUnder.
+ */
+function startCmd(tab: Tab, agent: AgentKind, cmd: string, want?: unknown): string {
+  if (agent === 'claude') return cmd;
+  const dir = want === '' ? '' : typeof want === 'string' && knownAgentDir(agent, want) ? want
+    : agentAccounts(agent).length > 1 ? pickOtherAccount(agent, openOther(agent)) : '';
+  tab.agentDir = dir;
+  return withEnv(agentEnv(agent, dir), cmd);
+}
 const sendAccounts = () => { for (const ws of clients.keys()) send(ws, accountsMsg()); };
 /** What the page asked for, as a directory: one of the accounts ('' is the main one), anything else is "Auto". */
 function accountFor(want: unknown, not?: string): string {
@@ -509,7 +535,7 @@ function cdTo(tab: Tab, dir: string, launch: boolean, agent: AgentKind = 'claude
   try { ok = path.isAbsolute(dir) && fs.statSync(dir).isDirectory(); } catch { /* gone */ }
   if (!ok) { toWindow(tab.windowId, { type: 'toast', text: 'That folder no longer exists' }); return; }
   if (launch && agent === 'claude') void launchUnder(tab, accountFor(account), AGENTS[agent].command, dir);
-  else void tab.typeCommand(cdCommand(dir, launch ? AGENTS[agent].command : undefined));
+  else void tab.typeCommand(cdCommand(dir, launch ? startCmd(tab, agent, AGENTS[agent].command, account) : undefined));
 }
 
 /**
@@ -535,7 +561,7 @@ function openLane(from: string, r: LaneRequest, byUser = false, account?: unknow
     tab.agent = agent;
     tab.pure = !!r.pure;
     const model = r.model ? ` --model "${r.model}"` : '';
-    void tab.typeCommand(AGENTS[agent].command + (r.pure ? AGENTS[agent].pure : '') + model, 20_000);
+    void tab.typeCommand(startCmd(tab, agent, AGENTS[agent].command + (r.pure ? AGENTS[agent].pure : '') + model, byUser ? account : parent.agent === agent ? parent.agentDir : undefined), 20_000);
   }
   const lane = tab;
   // Opened by a session (not by you): that session hears each time the lane stops, unless it said not to.
@@ -662,7 +688,7 @@ function sendTo(from: Tab, agent: AgentKind, ask: string, include: 'summary' | '
   const next = openTab(from.windowId, from.registrarInput()?.cwd ?? from.cwd, undefined, { group: from.group, lane: name,
     charter: `Opened with Send to from the session beside it (its "main" tab), to ${ask.slice(0, 300)}` }, '', '', agent === 'claude' ? configDir : '');
   next.agent = agent;
-  void next.typeCommand(AGENTS[agent].command, 20_000);
+  void next.typeCommand(startCmd(next, agent, AGENTS[agent].command), 20_000);
   next.deliver(brief, { paste: true, send: true }); // pasted, so its line breaks are kept
   if (from.claudeRunning) headsUp(from.id, `the user sent part of this work to ${AGENTS[agent].name} in the "${name}" lane beside this session (a sub-tab in the same folder), asking it to: "${ask.slice(0, 600)}". ` +
     'Treat that as a subtask of this session that is in hand elsewhere: do not do it here too. The user can switch between the two, and may send its result back here.');
@@ -763,7 +789,7 @@ function queueRestart(tab: Tab, mode: 'reload' | 'fresh', then = ''): { text: st
       if (!tabs.has(tab.id)) return;
       if (tab.claudeRunning) { say(`${agent.name} did not quit, so the session was not restarted`); return; }
       if (mode === 'reload') resumeIds.set(tab.id, sid!);
-      if (!(await tab.typeCommand(mode === 'reload' ? agent.resume(sid!) : agent.command, 15_000))) { say(`Could not restart ${agent.name} in this tab: its shell is busy`); return; }
+      if (!(await tab.typeCommand(startCmd(tab, tab.agent, mode === 'reload' ? agent.resume(sid!) : agent.command, tab.agentDir), 15_000))) { say(`Could not restart ${agent.name} in this tab: its shell is busy`); return; }
       say(mode === 'reload' ? 'Session reloaded: same conversation, fresh skills, MCP servers and settings' : 'Fresh session started');
       if (then) draftWhenReady(tab, then, false, true);
     })();
@@ -869,7 +895,7 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
     const tab = openTab(win, dir, undefined, undefined, '', 'steward');
     tab.agent = agentOf(args.agent);
     if (label) tab.seedLabel({ label, summary: prompt.replace(/\s+/g, ' ').slice(0, 200) });
-    void tab.typeCommand(AGENTS[tab.agent].command, 20_000);
+    void tab.typeCommand(startCmd(tab, tab.agent, AGENTS[tab.agent].command), 20_000);
     draftWhenReady(tab, prompt, false, true); // sent, so the session starts and names itself
     return { text: `Opened T${tab.id}${label ? ` "${label}"` : ''} in ${dir}${tab.agent !== 'claude' ? `, running ${AGENTS[tab.agent].name}` : ''}. The brief is sent as soon as the session is up, and the tab carries a mark showing you opened it. The work belongs to that session now.` };
   }
@@ -1390,7 +1416,8 @@ server.on('upgrade', (req, sock, head) => {
       if (m.type === 'accounts-get') { send(ws, accountsMsg()); return; }
       if (m.type === 'account-add' || m.type === 'account-rename' || m.type === 'account-remove' || m.type === 'account-default') {
         const dir = typeof m.configDir === 'string' ? m.configDir : '';
-        const err = m.type === 'account-add' ? addAccount(String(m.name ?? '')) : m.type === 'account-rename' ? renameAccount(dir, String(m.name ?? ''))
+        const of = agentOf(m.agent);
+        const err = m.type === 'account-add' ? (of === 'claude' ? addAccount(String(m.name ?? '')) : addOtherAccount(of, String(m.name ?? ''))) : m.type === 'account-rename' ? renameAccount(dir, String(m.name ?? ''))
           : m.type === 'account-remove' ? removeAccount(dir) : (setDefaultAccount(dir), null);
         if (err) send(ws, { type: 'account-error', text: err });
         sendAccounts();
@@ -1494,7 +1521,7 @@ server.on('upgrade', (req, sock, head) => {
         const cmd = m.kind === 'continue' ? AGENTS[kind].continueCmd : m.kind === 'resume' ? 'claude --resume' : AGENTS[kind].command;
         // A new Claude session goes to the account you picked (or Auto); carrying on with an old one stays where the tab is.
         if (kind === 'claude' && m.kind !== 'continue' && m.kind !== 'resume' && m.account !== undefined) void launchUnder(tab, accountFor(m.account), cmd);
-        else void tab.typeCommand(cmd);
+        else void tab.typeCommand(startCmd(tab, kind, cmd, m.kind === 'continue' ? tab.agentDir : m.account)); // carrying on stays on the tab's account
       }
       else if (m.type === 'cd' && typeof m.dir === 'string') cdTo(tab, m.dir, !!m.launch, agentOf(m.agent), m.account);
       else if (m.type === 'resume-session' && typeof m.id === 'string' && typeof m.dir === 'string') resumeIn(tab, m.id, m.dir, typeof m.configDir === 'string' ? m.configDir : '');

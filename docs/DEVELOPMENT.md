@@ -320,8 +320,17 @@ nothing set; the rest are in `prefs.json` (`accounts`, `defaultAccount`, `mainAc
   the account (`accountLoginExpired` in `prefs.json`, kept until cleared), the tab gets `account-login`,
   and `pickAccount` leaves the account out. It is cleared when a tab on that account logs a real assistant
   line dated after the expiry (`replied` in the follower, `login-back` from the tab).
-- Accounts are Claude logins only. Codex accounts would ride on `CODEX_HOME` (a directory per login, as
-  `CLAUDE_CONFIG_DIR` is here); that is not built and not tested.
+- Antigravity and Codex accounts are the second half of `accounts.ts`, kept apart from Claude's: same
+  prefs list with an `agent` on each entry, no limits, no default. Codex's folder is its `CODEX_HOME`
+  (untested with two real logins). Antigravity has no such setting (`--gemini_dir` and `--app_data_dir`
+  are accepted but the login ignores them, checked on agy 1.5.30), so its folder is a `HOME` for `agy`
+  alone, with the real home folder linked in by `linkHome` except `Library` (no keychain is found, so
+  agy stores the login in a file under the account) and `.gemini`. A second real login was verified this
+  way on a Mac.
+- For those two the variables go on the command (`startCmd` in server.ts, `withEnv`), never in the tab's
+  shell, and the reading side takes no account: `agy.ts` and `codex.ts` look for a session in every
+  account's folder. A tab's `agentDir` is set when the app starts the agent and corrected from where the
+  log turns out to be (`accountOfLog`); a session is resumed under the account its log is in.
 - `pickAccount` is Auto: open Claude tabs per account, plus ten for a limit in the last hour; accounts
   never logged in to are left out; ties go to the default account.
 - "Continue on" (`continueOn`) is Send to with Claude as the agent and another account. Moving the

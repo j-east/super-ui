@@ -6,19 +6,28 @@
 //   presence/<conversation>.lock                                        held open by the agy on it
 //   cache/last_conversations.json                                       folder -> its latest conversation
 // None of this is a published format: like Claude Code's files, it can change with any update.
+// An Antigravity account (accounts.ts) is a home folder of its own with the same layout inside it, so a
+// conversation is looked for in every account's folder: its id says which one it is in.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { Entry } from './transcript.js';
+import { dataDirs } from './accounts.js';
 
-const HOME = path.join(os.homedir(), '.gemini', 'antigravity-cli');
 const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const LOCK = new RegExp(`presence[\\\\/](${ID})\\.lock`, 'g');
 const RESULT_LIMIT = 6000;
 
 /** The log of one conversation. */
-export const agyTranscript = (id: string) => path.join(HOME, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl');
+export function agyTranscript(id: string): string {
+  const known = found.get(id);
+  if (known) return known;
+  const all = dataDirs('agy').map((home) => path.join(home, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl'));
+  const f = all.find((x) => fs.existsSync(x));
+  if (f) found.set(id, f);
+  return f ?? all[0]!; // not written yet: where the main account's would be
+}
+const found = new Map<string, string>(); // conversation -> its log, once seen (a log never moves)
 /** The conversation a log file belongs to (its folder's name). */
 export function agyIdOf(file: string): string | null {
   const m = file.match(new RegExp(`brain[\\\\/](${ID})[\\\\/]`));
@@ -27,11 +36,14 @@ export function agyIdOf(file: string): string | null {
 
 /** The latest conversation agy had in a folder, by its own account. */
 function lastIn(cwd: string): string | null {
-  try {
-    const d = JSON.parse(fs.readFileSync(path.join(HOME, 'cache', 'last_conversations.json'), 'utf8'));
-    const id = d[cwd];
-    return typeof id === 'string' && new RegExp(`^${ID}$`).test(id) ? id : null;
-  } catch { return null; }
+  // Each account keeps its own answer: the one written to last is the one meant.
+  const ids = dataDirs('agy').flatMap((home) => {
+    try {
+      const id = JSON.parse(fs.readFileSync(path.join(home, 'cache', 'last_conversations.json'), 'utf8'))[cwd];
+      return typeof id === 'string' && new RegExp(`^${ID}$`).test(id) ? [id] : [];
+    } catch { return []; }
+  });
+  return ids.sort((a, b) => mtime(agyTranscript(b)) - mtime(agyTranscript(a)))[0] ?? null;
 }
 
 /** Which conversation an agy command line resumes, if any (--conversation / --resume / -r <id>, or -c / --continue). */

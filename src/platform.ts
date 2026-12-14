@@ -122,6 +122,16 @@ export function envCommand(name: string, value: string | null): string {
   if (WIN) return value === null ? `Remove-Item Env:${name} -ErrorAction SilentlyContinue` : `$env:${name} = '${value.replace(/'/g, "''")}'`;
   return value === null ? `unset ${name}` : `export ${name}=${shq(value)}`;
 }
+/**
+ * A command with variables set for it. In zsh and bash they apply to that command alone; PowerShell has
+ * no such form, so there they are set in the shell first and stay set.
+ */
+export function withEnv(env: Record<string, string>, cmd: string): string {
+  const all = Object.entries(env);
+  if (!all.length) return cmd;
+  if (WIN) return all.map(([k, v]) => envCommand(k, v)).join('; ') + `; ${cmd}`;
+  return all.map(([k, v]) => `${k}=${shq(v)}`).join(' ') + ` ${cmd}`;
+}
 /** Two commands on one line, the second only if the first worked. */
 export const andThen = (a: string, b: string) => (WIN ? `${a}; if ($?) { ${b} }` : `${a} && ${b}`);
 
