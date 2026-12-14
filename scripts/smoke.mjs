@@ -125,8 +125,8 @@ const read = await (await rpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', par
 if (read.result?.isError || !/^Lane "ops-lane" \(Claude\)/.test(read.result?.content?.[0]?.text ?? '')) throw new Error('read_lane did not read the lane: ' + JSON.stringify(read));
 const none = await (await rpc({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'message_lane', arguments: { lane: 'nope', text: 'hi' } } })).json();
 if (!none.result?.isError || !/Open lanes: /.test(none.result?.content?.[0]?.text ?? '')) throw new Error('message_lane to a missing lane did not say which are open: ' + JSON.stringify(none));
-const modelled = await (await rpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'open_lane', arguments: { lane: 'review', prompt: 'Check the work.', agent: 'claude', model: 'opus', raw: true } } })).json();
-if (modelled.result?.isError || !/running Claude Code raw \(.*\) with the model "opus"/.test(modelled.result?.content?.[0]?.text ?? '')) throw new Error('open_lane did not take a model: ' + JSON.stringify(modelled));
+const modelled = await (await rpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'open_lane', arguments: { lane: 'review', prompt: 'Check the work.', agent: 'claude', model: 'opus', pure: true } } })).json();
+if (modelled.result?.isError || !/running Claude Code pure \(.*\) with the model "opus"/.test(modelled.result?.content?.[0]?.text ?? '')) throw new Error('open_lane did not take a model: ' + JSON.stringify(modelled));
 { const lt = msgs.find((m) => m.type === 'tab-open' && m.lane === 'ops-lane');
   if (!lt || lt.group !== msgs.find((m) => m.type === 'tab-open').group) throw new Error('the lane tab did not open under the asking tab'); }
 // The heads-up hook: passed at launch, and its address answers only with the token.
