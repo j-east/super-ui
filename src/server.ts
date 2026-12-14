@@ -36,6 +36,8 @@ import { findSessions } from './findsession.js';
 import { sessionText } from './steward.js';
 import { findTranscript, parseLine, projectDirFor, type Entry } from './transcript.js';
 import { DEFAULT_DIR, configDirs, accounts, accountList, hasAccounts, defaultConfigDir, knownConfigDir, pickAccount, addAccount, renameAccount, removeAccount, setDefaultAccount } from './accounts.js';
+import { accountName, limitOf, noteLimit, projectsDir } from './accounts.js';
+import { getPref } from './prefs.js';
 import { addLater, digestLater, laterFor, takeLater, pruneOpen, renameLater, reviewTabs, wrapUp, wrapDone } from './later.js';
 import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, suspect, restoreVersion, acceptAsIs, SAFETY_NAME, type WorkspaceTab } from './workspaces.js';
 
@@ -111,6 +113,7 @@ function openTab(win: string, cwd: string, claudeArgs?: string[], lane?: { group
     if (msg.type === 'label' || msg.type === 'mode') scheduleRegistrar();
     if (msg.type === 'activity' && msg.busy === false) pokeRegistrar(); // a turn ended
     if (msg.type === 'attention' && tab.reportTo) laneStopped(tab, msg.reason === 'input');
+    if (msg.type === 'limit') limitSeen(tab, Number(msg.at), String(msg.text ?? ''));
     if (msg.type === 'mode' || msg.type === 'transcript-reset') scheduleAutosave(); // a session started or changed
   }, { ...recordToolEnv(id, port, lane?.lane, lane?.charter, role), ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) }); // an account other than the main one: its shell has the variable
   tab.configDir = configDir;
@@ -429,6 +432,65 @@ async function launchUnder(tab: Tab, configDir: string, cmd: string, dir?: strin
   return ok;
 }
 
+/**
+ * A session's log says its account is at a usage limit. The time goes on the account (Auto steers new
+ * sessions away from it for an hour), and the tab gets a note offering to carry on under another account,
+ * if there is one with room. One read back from an old log is recorded but not announced.
+ */
+function limitSeen(tab: Tab, at: number, text: string): void {
+  noteLimit(tab.configDir, at, text);
+  sendAccounts();
+  if (Date.now() - at > 5 * 60_000) return;
+  const other = hasAccounts() ? pickAccount(openDirs(), tab.configDir) : tab.configDir;
+  const free = other !== tab.configDir && !limitOf(other);
+  toWindow(tab.windowId, { type: 'account-limit', tab: tab.id, at, text, account: accountName(tab.configDir),
+    ...(free ? { other, otherName: accountName(other), move: canMove() && !!tab.sessionId } : {}) });
+}
+/** Carry on under another account: a new session beside this one, there, handed where this one stands. */
+function continueOn(tab: Tab, want: unknown): { tab?: Tab; error?: string } {
+  if (tab.agent !== 'claude') return { error: 'Accounts are Claude logins: this tab runs another agent.' };
+  const other = accountFor(want, tab.configDir);
+  if (other === tab.configDir) return { error: 'There is no other account to carry on under. Add one in Accounts.' };
+  return sendTo(tab, 'claude', 'Carry on with this work from where it stands. The session beside this one stopped at its account\'s usage limit and cannot go on for now; you run under another account.',
+    'summary', `on-${accountName(other)}`, other);
+}
+/**
+ * Experimental, and off unless prefs.json has "accountMove": true. Moving a conversation to another
+ * account: its log is one file in the first account's projects folder, so the file is copied to the same
+ * place under the other account (the original stays), the session is ended here, and it is resumed in
+ * the same tab under the other account. This is the one place the app writes inside a Claude Code
+ * configuration directory. Not copied: file checkpoints and subagent logs, which live beside the log.
+ */
+const canMove = () => getPref('accountMove') === true;
+function moveSession(tab: Tab, want: unknown): string | null {
+  if (!canMove()) return 'Moving a conversation between accounts is experimental and switched off.';
+  const sid = tab.sessionId;
+  const other = accountFor(want, tab.configDir);
+  if (tab.agent !== 'claude' || !sid || !tab.claudeRunning) return 'This tab has no Claude conversation to move.';
+  if (other === tab.configDir) return 'There is no other account to move to.';
+  if (tab.working || tab.hasDialog) return 'Wait until Claude is idle in this tab, then try again.';
+  const cwd = tab.registrarInput()?.cwd ?? tab.cwd;
+  const src = findTranscript(sid, projectDirFor(cwd, tab.configDir), tab.configDir);
+  if (!src) return 'Could not find this conversation\'s log.';
+  const dest = path.join(projectsDir(other), path.basename(path.dirname(src)), path.basename(src));
+  try {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+  } catch (e) { return `Could not copy the log: ${e instanceof Error ? e.message : String(e)}`; }
+  if (!tab.endClaude()) return 'Could not stop Claude in this tab.';
+  void (async () => {
+    for (let i = 0; i < 40 && tab.claudeRunning; i++) await new Promise((r) => setTimeout(r, 250));
+    const say = (t: string) => toWindow(tab.windowId, { type: 'toast', text: t });
+    if (!tabs.has(tab.id)) return;
+    if (tab.claudeRunning) { say('Claude did not quit, so the conversation was not moved'); return; }
+    resumeIds.set(tab.id, sid);
+    if (await launchUnder(tab, other, `claude --resume ${sid}`, undefined, 15_000)) say(`Conversation copied to the "${accountName(other)}" account and resumed there`);
+    else say('Could not resume in this tab: its shell is busy');
+    sendAccounts();
+  })();
+  return null;
+}
+
 /** Welcome screen: go to one of the recent folders (and optionally start Claude there). */
 function cdTo(tab: Tab, dir: string, launch: boolean, agent: AgentKind = 'claude', account?: unknown): void {
   let ok = false;
@@ -576,7 +638,7 @@ function takeAppNotes(tab: string): string {
  * Send to: another agent brought in on a tab's work, as a sub-tab (lane) of that tab, so the two stay
  * together in the tab list and the strip across the top. The brief is sent as its first message.
  */
-function sendTo(from: Tab, agent: AgentKind, ask: string, include: 'summary' | 'last' | 'none', laneName: string): { tab?: Tab; error?: string } {
+function sendTo(from: Tab, agent: AgentKind, ask: string, include: 'summary' | 'last' | 'none', laneName: string, configDir = from.configDir): { tab?: Tab; error?: string } {
   const brief = handoffBrief(from, ask, include);
   if (!brief) return { error: 'Type what you want the other agent to do first.' };
   const mates = windowTabs(from.windowId).filter((t) => t.group === from.group);
@@ -1402,6 +1464,12 @@ server.on('upgrade', (req, sock, head) => {
         if (!prompt && !pure) { send(ws, { type: 'toast', text: 'Say what the lane should do first.' }); return; }
         const out = openLane(tab.id, { lane, charter: str(m.charter, 3000), prompt, agent: agentOf(m.agent), model: modelName(m.model), pure }, true, m.account);
         if (out.isError) send(ws, { type: 'toast', text: out.text });
+      }
+      else if (m.type === 'account-continue' || m.type === 'account-move') {
+        // From the note a tab shows at a usage limit: carry on under another account.
+        const r = m.type === 'account-move' ? { error: moveSession(tab, m.account) ?? undefined } : continueOn(tab, m.account);
+        if (r.error) send(ws, { type: 'toast', text: r.error });
+        else if ('tab' in r && r.tab) toWindow(win, { type: 'focus-tab', tab: r.tab.id });
       }
       else if (m.type === 'resize') tab.resize(m.cols | 0, m.rows | 0);
       else if (m.type === 'choose-folder') {

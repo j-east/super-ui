@@ -38,6 +38,35 @@ export function accountMark(v) {
   return [m];
 }
 
+/**
+ * The note a tab shows when its session is told it is at a usage limit: what Claude Code said, and an
+ * offer to carry on under another account when one has room. `m`: the server's account-limit message.
+ */
+export function limitNote(m) {
+  const box = h('div', 'msg note acct-limit');
+  box.append(h('div', null, state.on ? `The "${m.account}" account is at a usage limit: ${m.text}` : `Usage limit: ${m.text}`));
+  if (m.other === undefined) {
+    if (state.on) box.append(h('div', 'acct-limit-sub', 'No other account has room right now.'));
+    return box;
+  }
+  const row = h('div', 'acct-limit-row');
+  const go = h('button', 'ac-act', `Continue on ${m.otherName}`);
+  go.title = `Opens a new Claude session beside this one under the "${m.otherName}" account, in the same folder, and hands it a summary of where this one stands. This conversation stays here.`;
+  go.onclick = () => { send({ type: 'account-continue', tab: m.tab, account: m.other }); box.remove(); };
+  row.append(go);
+  if (m.move) {
+    const mv = h('button', 'ac-act', `Move this conversation to ${m.otherName}`);
+    mv.title = `Experimental. Copies this conversation's log into the "${m.otherName}" account's folder, ends the session here and resumes it there in this tab. The original log stays where it is.`;
+    mv.onclick = () => { send({ type: 'account-move', tab: m.tab, account: m.other }); box.remove(); };
+    row.append(mv);
+  }
+  const no = h('button', 'ac-act', 'Dismiss');
+  no.onclick = () => box.remove();
+  row.append(no);
+  box.append(row);
+  return box;
+}
+
 /** The picker's last choice: 'auto', or an account's directory. */
 export function chosenAccount() {
   const v = localStorage.getItem('account');

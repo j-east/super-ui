@@ -8,7 +8,7 @@ import { Pane } from './pane.js';
 import { initInbox } from './inbox.js';
 import { initRegistrar } from './registrar.js';
 import { initLater } from './later.js';
-import { initAccounts, setAccounts, accountError, openAccounts, accountsOn, fillAccountSelect, accountMark, accountName } from './accounts.js';
+import { initAccounts, setAccounts, accountError, openAccounts, accountsOn, fillAccountSelect, accountMark, accountName, limitNote } from './accounts.js';
 
 const $ = (id) => document.getElementById(id);
 // Hosted by the native app? (WKWebView script bridge) Otherwise a plain browser window.
@@ -1282,6 +1282,7 @@ function onMessage(m) {
   const v = views.get(m.tab);
   if (!v) return;
   if (m.type === 'mode') v.configDir = m.configDir ?? ''; // the account it runs under ('' is the main one)
+  if (m.type === 'account-limit') { v.logInner.querySelector('.acct-limit')?.remove(); v.logInner.append(limitNote(m)); v.logEl.scrollTop = v.logEl.scrollHeight; return; }
   switch (m.type) {
     case 'output': v.term.write(m.data); return;
     case 'composer-sent': v.input.value = ''; v.sizeComposer(); return;

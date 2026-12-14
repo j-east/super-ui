@@ -151,6 +151,7 @@ export class Tab {
             this.liveArmed = true;
           },
           queue: (items: string[]) => this.emit({ type: 'queue', items }),
+          limit: (hit: { at: number; text: string }) => this.emit({ type: 'limit', ...hit }), // a usage limit on this tab's account
         };
         this.follower = this.agy ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.agy.locate, agyParser)
           : this.codex ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.codex.locate, codexParser)

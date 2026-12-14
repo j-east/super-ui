@@ -188,11 +188,35 @@ export function parseLine(line: string): Entry[] {
   return out;
 }
 
+/**
+ * A usage limit, as Claude Code records it in the session log: an assistant line it wrote itself (not the
+ * model), marked as an API error, saying which limit was hit and when it resets. The wording is Claude
+ * Code's own (read from its 2.1 program text): "You've hit your limit", "You've hit your usage limit",
+ * "You've hit your session limit", "You've hit your Opus limit", "Usage limit reached", "5-hour limit
+ * reached", "spend limit reached", followed by " · resets <when>". Older versions wrote "Claude AI usage
+ * limit reached". Its `error` field says "rate_limit". A busy server (overloaded, a plain 429 that is
+ * retried) is not this: those lines carry other text and are not about the account's allowance.
+ */
+const LIMIT_TEXT = /\b(?:hit your (?:[\w-]+ ){0,3}limit|(?:usage|spend|5-hour|weekly|session|opus|sonnet) limit reached|out of (?:extra usage|usage credits))/i;
+export function limitHit(line: string): { at: number; text: string } | null {
+  if (!line.includes('"isApiErrorMessage":true') && !line.includes('<synthetic>')) return null;
+  let d: any;
+  try { d = JSON.parse(line); } catch { return null; }
+  if (d?.type !== 'assistant' || !(d.isApiErrorMessage === true || d.message?.model === '<synthetic>')) return null;
+  const c = d.message?.content;
+  const text = (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b: Block) => (b?.type === 'text' ? b.text ?? '' : '')).join(' ') : '').replace(/\s+/g, ' ').trim();
+  if (!LIMIT_TEXT.test(text) && !(d.error === 'rate_limit' && /limit/i.test(text))) return null;
+  const at = Date.parse(String(d.timestamp ?? ''));
+  return { at: Number.isFinite(at) ? at : Date.now(), text: text.slice(0, 200) };
+}
+
 export interface FollowerEvents {
   reset(file: string, entries: Entry[]): void;
   append(entries: Entry[]): void;
   /** Messages you typed while Claude was busy, waiting to be delivered (oldest first). */
   queue?(items: string[]): void;
+  /** The session was told it is at a usage limit (see limitHit). */
+  limit?(hit: { at: number; text: string }): void;
 }
 
 /** Applies a queue-operation transcript line to the pending list. Returns true if it was one. */
@@ -279,6 +303,7 @@ export class TranscriptFollower {
     const lines = (this.partial + this.decoder.write(buf)).split('\n');
     this.partial = lines.pop() ?? '';
     if (this.skipFirstLine) { lines.shift(); this.skipFirstLine = false; } // started mid-line
+    if (this.ev.limit) for (const l of lines) { const hit = limitHit(l); if (hit) this.ev.limit(hit); }
     const before = visibleQueue(this.queue).join('\0');
     const fresh = lines.flatMap((l) => (applyQueueOp(l, this.queue) ? [] : this.parse(l))).filter((e) => {
       if (e.kind !== 'title') return true;
