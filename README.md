@@ -46,6 +46,9 @@ whatever you want in it before you launch a harness.
 - The Steward. A session in a side panel whose only subject is the workspace: gather loose ends into a
   list, close what's finished, start a session on a brief. It never does the work itself.
 - Closing a tab reads the session for loose ends and parks them in a tray until you deal with them.
+- More than one Claude account. Add a second login and pick an account per tab, or leave it on Auto: new
+  sessions go to the account with the most room, and a tab that hits its usage limit offers to carry on
+  under another one.
 
 Every button, menu and card is written up in [docs/MANUAL.md](docs/MANUAL.md).
 

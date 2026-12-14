@@ -179,6 +179,50 @@ The app only mentions an agent, to you or to your sessions, when that agent is i
 inside a session, Hand off, Split in two, Lunatic mode and the Resume lists are Claude only for now. Labels, digests and the
 Registrar itself run on your Claude account, so Claude Code needs to be installed either way.
 
+## More than one Claude account
+
+If you have two Claude logins (say a personal plan and a work one), the app can keep both signed in and
+run each tab under one of them. Each login has its own usage limits, so when one runs out the other is
+still there.
+
+**Set it up.** Open **Accounts…** (in the Super UI menu on Mac, the File menu on Windows, or the link at
+the bottom of a new tab's start screen). You start with one account, **Main**: the login Claude Code
+already has. Type a name and press **Add account**. That makes an empty folder for it,
+`~/.claude-accounts/<name>`, and nothing else. The first time Claude starts on a new account it asks you
+to log in, in that tab, the way it does on a new computer. The app never logs in for you and never reads
+a login.
+
+**Pick one per tab.** Once a second account exists, the start screen and the **New lane** form have an
+**Account** picker: **Auto**, then each account. A tab keeps its account. Saving a workspace, reopening
+it, resuming a session, Reload and Split in two all stay on it. A lane a session opens for itself runs
+under that session's account. The picker is for Claude only; Antigravity and Codex have their own logins.
+
+**Auto** gives a new session to the account with the most room: the one with the fewest open tabs, and
+an account that hit a usage limit in the last hour is avoided unless everything else is busier still. An
+account nobody has logged in to yet is never picked by Auto.
+
+**When a limit is hit.** The app notices when Claude Code says a session has hit its limit, and notes the
+time on that account (the Accounts list shows it for an hour). The tab gets a note with **Continue on
+<another account>**: a new session opens beside it under that account, in the same folder, with a summary
+of where the first one stands. The original conversation stays where it is and picks up again when its
+limit resets.
+
+**Which tab is on which.** A tab that is not on the default account carries the account's name as a small
+mark, in the tab list and on the lane strip. **Make default** in the Accounts list chooses which account
+new tabs start under and which one goes unmarked.
+
+**The list.** For each account: its name, its folder, whether it has been logged in to before, how many
+open tabs use it, and any usage limit seen in the last hour. **Rename** changes the name only. **Remove**
+takes an account off the list and leaves its folder, login and sessions exactly as they are; add an
+account with the same name later and you get the same folder back.
+
+Three things to know. An account is a whole Claude Code setup of its own (it is Claude Code's
+`CLAUDE_CONFIG_DIR`), so a new one starts without your settings, plugins, MCP servers and personal
+`CLAUDE.md`; set those up there once, or copy them over yourself. Session history is per account too: the
+Resume list and Find a session look through every account's, and resume each session under the account
+it belongs to. And the app's own background work (tab labels, the Registrar, digests of closed tabs) always
+runs on the Main account.
+
 ## Get started in two minutes
 
 You need [Claude Code](https://claude.com/claude-code) and a Claude subscription. If Claude Code isn't

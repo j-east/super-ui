@@ -221,7 +221,7 @@ list lacks them (waiting in the hook does not help); and the model reaches the t
 there, since a new build can move Node.
 
 **No global edits.** The app writes to its own data folder and, on request, into the project. It does
-not write under `~/.claude` or `~/.gemini`, and avoids causing such writes: the trust question is
+not write under `~/.claude` or `~/.gemini` (one exception, off by default: see Accounts), and avoids causing such writes: the trust question is
 answered automatically for Claude Code only, because Antigravity saves a yes in its global settings.
 
 **Codex** (`src/codex.ts`). Codex writes `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`
@@ -286,6 +286,40 @@ also open in a tab there (`also`). Windows get `outside-sessions` on connect and
 `adopt-sessions` ends each named pid with SIGTERM after checking it is still that session and still a claude
 process, then resumes the conversation with `restoreTab`. A live process cannot be moved between terminals,
 which is why it is end-and-resume.
+
+## Accounts
+
+`src/accounts.ts`, and `public/accounts.js` for the picker, the dialog and the tab marks. An account is a
+name and a Claude Code configuration directory (`CLAUDE_CONFIG_DIR`): one directory holds one login, its
+settings and plugins, its session logs (`projects/`) and its running-session records (`sessions/`). The
+main account is `~/.claude` (or whatever `CLAUDE_CONFIG_DIR` the app itself was started with) with
+nothing set; the rest are in `prefs.json` (`accounts`, `defaultAccount`, `mainAccountName`,
+`accountLimits`) and live in `~/.claude-accounts/<name>`, made on add and never deleted.
+
+- A tab carries `configDir` ('' for main). A tab opened on an account has the variable in its shell's
+  environment from the start; a tab whose shell is already up is switched by typing `export
+  CLAUDE_CONFIG_DIR=…` (or `unset`) in front of the command (`launchUnder` in `server.ts`). Workspace
+  records, the Closed list and `windows.json` save `configDir`, so a restore goes back to the same account.
+- Every reader takes the directory: `projectDirFor`, `sessionIdForPid`, `findTranscript` (`transcript.ts`),
+  `ProcWatch`, `outside.ts`, `setup.ts` (recents and past sessions span all accounts), `findsession.ts`.
+  If a `claude` in a tab turns out to be running under another known account (an alias that sets the
+  variable), the tab follows the account whose `sessions/<pid>.json` names that process (`startedUnder`).
+- Headless calls (`labeler.ts`: labels, digests, the Registrar, Find a session) are started by the server
+  with its own environment, so they run on the main account.
+- Limits: `limitHit` in `transcript.ts` reads the line Claude Code writes into the session log when a
+  usage limit stops a turn: an assistant line marked `isApiErrorMessage` (model `<synthetic>`), `error`
+  `rate_limit`, with Claude Code's own sentence. The sentences were read out of the 2.1.346 program:
+  "You've hit your limit", "You've hit your usage limit", "You've hit your session limit", "You've hit
+  your monthly spend limit", "Usage limit reached", "spend limit reached", each followed by
+  " · resets <when>". When an update rewords them, that function is the place to fix.
+  `limitSeen` (`server.ts`) records it per account (`noteLimit`) and sends the tab `account-limit`.
+- `pickAccount` is Auto: open Claude tabs per account, plus ten for a limit in the last hour; accounts
+  never logged in to are left out; ties go to the default account.
+- "Continue on" (`continueOn`) is Send to with Claude as the agent and another account. Moving the
+  conversation itself (`moveSession`: copy `<id>.jsonl` to the same project folder under the other
+  account, end the session, `claude --resume <id>` there) is only offered when `prefs.json` has
+  `"accountMove": true`. It is the one place the app writes inside a Claude Code directory, and it has
+  only been run against the stand-in agent, not two real logins.
 
 ## Releasing, and how a copy hears about it
 
