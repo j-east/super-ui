@@ -45,7 +45,7 @@ function installedNote(steward: boolean): string {
     const others = [hasAgy() ? 'Antigravity (agent "antigravity")' : '', hasCodex() ? 'Codex (agent "codex")' : ''].filter(Boolean);
     if (others.length) out.push(`Besides Claude Code, this computer has ${others.join(' and ')}. mcp__registrar__open_lane can start a lane in one of them: do that when the user names the agent ` +
       '(use Codex to build this, have Antigravity check the work), and otherwise leave the agent out. A lane in another agent has none of your tools or instructions, so its prompt must stand alone.');
-    out.push('open_lane can also start a lane raw (raw: true): the agent comes up without the skills, plugins, MCP servers and instruction files loaded here. Offer or use it when the user asks for a raw, bare or clean session.');
+    out.push('open_lane can also start a lane pure (pure: true): the agent comes up with nothing on top of it. None of the skills, plugins, MCP servers, hooks or instruction files on this computer, and nothing from the app either: no charter, no preamble, only the prompt, which may be left out so the user gets an empty session to drive. Use it when the user asks for a pure, bare or clean session.');
     out.push('For changes to the workspace itself rather than to the work (closing or opening several sessions, gathering loose tasks into a list, tidying up after a big job), call mcp__registrar__ask_steward: ' +
       'it passes your request to the Steward, the one session in this window that organises the others, and opens it if it is not running. The Steward answers the user there, not you.');
   }
@@ -89,15 +89,15 @@ const LANE_TOOL = {
     'Follow the project\'s own lane rules first (for example a registry at .claude/lanes.md, and asking the user before creating a new lane). After calling this, drop the task: it belongs to the lane.',
   inputSchema: { type: 'object', properties: {
     lane: { type: 'string', description: 'Short kebab-case lane name, for example "ui" or "ops". Shown on the sub-tab.' },
-    charter: { type: 'string', description: 'The lane\'s charter: what it owns, where it lives, what it must not touch. Given to the lane session as standing instructions. Keep it short.' },
-    prompt: { type: 'string', description: 'The task, written to the lane session in the user\'s voice. It has none of this conversation, so restate the specifics.' },
+    charter: { type: 'string', description: 'The lane\'s charter: what it owns, where it lives, what it must not touch. Given to the lane session as standing instructions. Keep it short. Not given to a pure lane.' },
+    prompt: { type: 'string', description: 'The task, written to the lane session in the user\'s voice. It has none of this conversation, so restate the specifics. Required unless pure is true: a pure lane may open with no first message, for the user to drive.' },
     agent: { type: 'string', enum: ['claude', 'antigravity', 'codex'], description: 'Which agent runs the lane. Leave out for Claude Code. Another one only if your instructions say it is installed and the user asks for it by name.' },
     report: { type: 'boolean', description: 'Whether this session is told each time the lane stops (its turn ends), with the end of its reply, so it can check the result and keep the lane going with message_lane. On unless set to false. Set false for a lane the user will run themselves.' },
     model: { type: 'string', description: 'The model the lane\'s agent should use, as that agent names it (for example "opus" for Claude Code). Leave it out: the lane then runs on the model the user has set as that agent\'s default, which is their choice. ' +
       'Name one only when the user names it for this lane, and pass exactly the one they named. Never pick a model yourself, and never swap theirs for a cheaper, faster or "more suitable" one, even if it would be more efficient.' },
-    raw: { type: 'boolean', description: 'Start the lane\'s agent bare: none of the skills, plugins, MCP servers, hooks or custom instructions installed on this computer (for Claude Code that includes CLAUDE.md and this app\'s own tools, so a raw lane cannot open lanes itself). ' +
-      'A bare agent has more room for the task and is less distracted, which suits a focused piece of coding or checking that needs only the files in the folder. Use it when the user asks for a raw, bare or clean session; the prompt must then carry every rule the lane should follow. Claude Code and Codex only.' },
-  }, required: ['lane', 'prompt'], additionalProperties: false },
+    pure: { type: 'boolean', description: 'Start the lane\'s agent pure, with nothing on top of it: none of the skills, plugins, MCP servers, hooks or custom instructions installed on this computer (for Claude Code that includes CLAUDE.md and this app\'s own tools, so a pure lane cannot open lanes itself), and nothing from the app: the charter is not given and no preamble is sent, only the prompt, if there is one. ' +
+      'A pure agent has more room for the task and is less distracted, which suits a focused piece of coding or checking that needs only the files in the folder, or a session the user wants to drive from nothing. Use it when the user asks for a pure, bare or clean session; the prompt must then carry every rule the lane should follow. Claude Code and Codex only.' },
+  }, required: ['lane'], additionalProperties: false },
 };
 const MESSAGE_LANE_TOOL = {
   name: 'message_lane',
@@ -146,7 +146,7 @@ let offer: (tab: string, title: string, text: string) => { text: string; isError
 export function onGrokBotOffer(fn: typeof offer): void { offer = fn; }
 
 export type Restart = (tab: string, mode: 'reload' | 'fresh', then: string) => { text: string; isError?: boolean };
-export interface LaneRequest { lane: string; charter: string; prompt: string; agent?: AgentKind; model?: string; report?: boolean; raw?: boolean }
+export interface LaneRequest { lane: string; charter: string; prompt: string; agent?: AgentKind; model?: string; report?: boolean; pure?: boolean }
 /** What a session can do with a lane beside it, after opening it. */
 export type LaneCall = (tab: string, lane: string, text?: string) => { text: string; isError?: boolean };
 /** A model name as typed into a shell: letters, digits and . _ : / - [ ] only. Anything else is dropped whole. */
@@ -238,7 +238,9 @@ export function handleRecordTool(req: http.IncomingMessage, res: http.ServerResp
       const str = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
       const lane = str(a.lane, 40).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
       const prompt = str(a.prompt, 6000);
-      const out = lane && prompt ? openLane(tab, { lane, charter: str(a.charter, 3000), prompt, agent: agentOf(a.agent), model: modelName(a.model), report: a.report !== false, raw: a.raw === true }) : { text: 'open_lane needs a lane name and a prompt.', isError: true };
+      const pure = a.pure === true;
+      const out = lane && (prompt || pure) ? openLane(tab, { lane, charter: str(a.charter, 3000), prompt, agent: agentOf(a.agent), model: modelName(a.model), report: a.report !== false, pure })
+        : { text: pure ? 'open_lane needs a lane name.' : 'open_lane needs a lane name and a prompt (only a pure lane may leave the prompt out).', isError: true };
       reply({ content: [{ type: 'text', text: out.text }], isError: !!out.isError });
     } else if (m.method === 'tools/call' && (m.params?.name === MESSAGE_LANE_TOOL.name || m.params?.name === READ_LANE_TOOL.name)) {
       const a = m.params?.arguments ?? {};

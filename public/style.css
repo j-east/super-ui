@@ -682,9 +682,9 @@ body.side-collapsed #side-top { margin: 6px 4px 0; }
 .ln-row label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .ln-row input { flex: 1; min-width: 160px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); padding: 5px 8px; font: inherit; font-size: 13px; }
 .ln-row select { border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); padding: 5px 8px; font: inherit; font-size: 13px; }
-.ln-row label[hidden], .ln-raw-l[hidden] { display: none; }
-.ln-raw-l { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; font-size: 13px; color: var(--muted); cursor: pointer; }
-.ln-raw-l input { accent-color: var(--accent); }
+.ln-row label[hidden], .ln-pure-l[hidden] { display: none; }
+.ln-pure-l { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.ln-pure-l input { accent-color: var(--accent); }
 .ln-more { margin: 6px 0 2px; font-size: 13px; color: var(--muted); }
 .ln-more summary { cursor: pointer; }
 .ln-more textarea { margin-top: 6px; }

@@ -179,7 +179,7 @@ export class TabView {
     this.pending = text ?? null;
     if (!this.pendingEl) return;
     this.pendingEl.hidden = this.pending === null;
-    this.pendingEl.textContent = this.pending === null ? '' : `⏳ Waiting to send: ${(this.pending || 'a message').replace(/\s+/g, ' ').slice(0, 140)}`;
+    this.pendingEl.textContent = this.pending === null ? '' : `⏳ Goes to ${this.agentName} once it is ready: ${(this.pending || 'a message').replace(/\s+/g, ' ').slice(0, 140)}`;
     this.pendingEl.title = this.pending ? `${this.pending}\n\nGoes into the input box once ${this.agentName} is up and asking nothing. A trust question is waited for; a message it swallows is typed again.` : '';
   }
   /** This tab is a lane whose main session is still open: its Send to menu offers a way back. */
@@ -351,6 +351,8 @@ export class TabView {
     this.logEl.hidden = !on;
     this.host.hidden = !on;
     this.composerEl.hidden = !on || !this.composing;
+    // The waiting-to-send note is this tab's too: a hidden tab's note must not sit over the tab shown in its place.
+    if (this.pendingEl) this.pendingEl.hidden = !on || this.pending === null;
     this.updateJump();
     if (on) {
       // Step boxes filled while this tab was hidden couldn't scroll; show their newest step now.

@@ -554,7 +554,7 @@ laneDlg.innerHTML = `
       <label>Agent <select class="ln-agent"></select></label>
       <label class="ln-model-l">Model <select class="ln-model-sel"></select><input class="ln-model" maxlength="80" spellcheck="false" autocapitalize="off" placeholder="model name" hidden></label>
     </div>
-    <label class="ln-raw-l" title="The agent starts bare: none of the skills, plugins, MCP servers, hooks or instruction files on this computer are loaded, so it has more room for the task. Claude also starts without CLAUDE.md and without this app's own tools; Codex keeps its few built-in skills."><input type="checkbox" class="ln-raw"> Raw: start it without skills, plugins and MCP servers</label>
+    <label class="ln-pure-l" title="Nothing on top of the agent: none of the skills, plugins, MCP servers, hooks or instruction files on this computer are loaded, and this app adds nothing either (no charter, no preamble). Claude also starts without CLAUDE.md and without this app's own tools; Codex keeps its few built-in skills. Leave the task empty to open it and drive it yourself."><input type="checkbox" class="ln-pure"> Pure: nothing on top, no skills, plugins, MCP servers or instructions</label>
     <div class="ln-row">
       <label>Lane name <input class="ln-name" maxlength="40" spellcheck="false" placeholder="from the task"></label>
     </div>
@@ -582,7 +582,7 @@ function openLaneForm(v) {
   const parent = v && views.has(v.id) ? v : active;
   if (!parent) { toast('Open a tab first'); return; }
   laneDlg.dataset.tab = parent.id;
-  q('.ln-prompt').value = ''; q('.ln-name').value = ''; q('.ln-charter').value = ''; q('.ln-more').open = false; q('.ln-model').value = ''; q('.ln-model-sel').dataset.agent = ''; q('.ln-raw').checked = false;
+  q('.ln-prompt').value = ''; q('.ln-name').value = ''; q('.ln-charter').value = ''; q('.ln-more').open = false; q('.ln-model').value = ''; q('.ln-model-sel').dataset.agent = ''; q('.ln-pure').checked = false;
   // Which agent runs it: only the ones installed here. The choice is kept for the next lane.
   const sel = q('.ln-agent');
   const has = (c) => document.body.classList.contains(c);
@@ -592,10 +592,15 @@ function openLaneForm(v) {
   const where = `Opens beside "${tabLabel(parent) || parent.title || parent.name}" in ${parent.tilde(parent.cwd)}.`;
   sel.onchange = () => {
     const name = sel.selectedOptions[0].text.slice(2);
-    q('.ln-raw-l').hidden = sel.value === 'agy'; // Antigravity has no bare start
+    q('.ln-pure-l').hidden = sel.value === 'agy'; // Antigravity has no pure start
     fillLaneModels();
-    q('.ln-note').textContent = `${where} ${name} starts there and your task is sent as its first message, after any trust question is answered; nothing is lost if one comes up. That session hears about the lane with your next message to it.`;
+    const pure = sel.value !== 'agy' && q('.ln-pure').checked;
+    q('.ln-prompt').placeholder = pure ? 'Optional for a pure session: leave it empty to open the agent and drive it yourself.' : 'The task, written as you would say it to a fresh session: it has none of this conversation.';
+    q('.ln-note').textContent = pure
+      ? `${where} ${name} starts there pure: nothing of yours or of this app is loaded, and only your task, if you wrote one, is sent. That session hears about the lane with your next message to it.`
+      : `${where} ${name} starts there and your task is sent as its first message, after any trust question is answered; nothing is lost if one comes up. That session hears about the lane with your next message to it.`;
   };
+  q('.ln-pure').onchange = sel.onchange;
   sel.onchange();
   q('.ln-model-sel').onchange = () => { const other = q('.ln-model-sel').value === '\u0000other'; q('.ln-model').hidden = !other; if (other) q('.ln-model').focus(); };
   send({ type: 'lane-models' }); // the list is read fresh each time the form opens
@@ -610,14 +615,14 @@ function openLaneForm(v) {
   laneDlg.addEventListener('click', (e) => { if (e.target === laneDlg) close(); });
   const go = () => {
     const prompt = q('.ln-prompt').value.trim();
-    if (!prompt) { q('.ln-prompt').focus(); return; }
-    const lane = slug(q('.ln-name').value).slice(0, 40) || slug(prompt.split(/\s+/).slice(0, 3).join(' ')).slice(0, 40) || 'lane';
     const agent = q('.ln-agent').value;
+    const pure = agent !== 'agy' && q('.ln-pure').checked;
+    if (!prompt && !pure) { q('.ln-prompt').focus(); return; }
+    const lane = slug(q('.ln-name').value).slice(0, 40) || slug(prompt.split(/\s+/).slice(0, 3).join(' ')).slice(0, 40) || (pure ? `pure-${agent}` : 'lane');
     const model = q('.ln-model-sel').value === '\u0000other' ? q('.ln-model').value.trim() : q('.ln-model-sel').value;
-    const raw = agent !== 'agy' && q('.ln-raw').checked;
     if (model && !/^[\w.:/\-[\]]{1,80}$/.test(model)) { toast('A model name has letters, digits and . _ : / - only.'); q('.ln-model').focus(); return; }
     try { localStorage.setItem('laneAgent', agent); } catch { /* private mode */ }
-    send({ type: 'new-lane', tab: laneDlg.dataset.tab, lane, charter: q('.ln-charter').value.trim(), prompt, agent, model, raw });
+    send({ type: 'new-lane', tab: laneDlg.dataset.tab, lane, charter: q('.ln-charter').value.trim(), prompt, agent, model, pure });
     close();
   };
   q('.ln-go').onclick = go;

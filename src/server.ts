@@ -413,7 +413,8 @@ function cdTo(tab: Tab, dir: string, launch: boolean, agent: AgentKind = 'claude
 
 /**
  * A session asked for a lane (the open_lane tool): a sub-tab under the asking tab, in the same folder,
- * running Claude with the lane's charter, and the prompt typed into its input box but not sent.
+ * running Claude with the lane's charter, and the prompt sent as its first message. A pure lane gets
+ * neither charter nor preamble, only the prompt, and may open with no message at all for the user to drive.
  */
 function openLane(from: string, r: LaneRequest, byUser = false): { text: string; isError?: boolean } {
   const parent = tabs.get(from);
@@ -425,12 +426,13 @@ function openLane(from: string, r: LaneRequest, byUser = false): { text: string;
     if (mates.length >= 8) return { text: byUser ? 'This tab already has 8 sessions under it. Close one first.' : 'This tab already has 8 sessions under it. Ask the user to close one first.', isError: true };
     const agent = r.agent ?? 'claude';
     if ((agent === 'agy' && !hasAgy()) || (agent === 'codex' && !hasCodex())) return { text: `${AGENTS[agent].name} is not installed on this computer.`, isError: true };
-    tab = openTab(parent.windowId, parent.registrarInput()?.cwd ?? parent.cwd, undefined, { group: parent.group, lane: r.lane, charter: r.charter });
+    if (r.pure && !AGENTS[agent].pure) return { text: `${AGENTS[agent].name} has no pure start. Open it without pure, or use Claude Code or Codex.`, isError: true };
+    // A pure lane carries nothing of the app's: its charter is dropped here, not just withheld.
+    tab = openTab(parent.windowId, parent.registrarInput()?.cwd ?? parent.cwd, undefined, { group: parent.group, lane: r.lane, charter: r.pure ? '' : r.charter });
     tab.agent = agent;
-    if (r.raw && !AGENTS[agent].raw) return { text: `${AGENTS[agent].name} has no bare start. Open it without raw, or use Claude Code or Codex.`, isError: true };
-    tab.raw = !!r.raw;
+    tab.pure = !!r.pure;
     const model = r.model ? ` --model "${r.model}"` : '';
-    void tab.typeCommand(AGENTS[agent].command + (r.raw ? AGENTS[agent].raw : '') + model, 20_000);
+    void tab.typeCommand(AGENTS[agent].command + (r.pure ? AGENTS[agent].pure : '') + model, 20_000);
   }
   const lane = tab;
   // Opened by a session (not by you): that session hears each time the lane stops, unless it said not to.
@@ -440,14 +442,18 @@ function openLane(from: string, r: LaneRequest, byUser = false): { text: string;
   // Sent, not left for Enter: the lane starts on its own. The message waits through startup and any
   // "trust this folder?" question, and is typed again if that question swallowed it (see Tab.deliver).
   // Claude Code is given the charter at launch; another agent reads it at the top of its first message.
-  if ((lane.agent === 'claude' && !lane.raw) || existing || !r.charter) lane.deliver(r.prompt, { send: true });
+  // A pure lane gets the prompt alone, and nothing at all when there is none: the user drives it from empty.
+  if (lane.pure) { if (r.prompt) lane.deliver(r.prompt, { send: true }); }
+  else if (lane.agent === 'claude' || existing || !r.charter) lane.deliver(r.prompt, { send: true });
   else lane.deliver(`Your scope in this lane ("${r.lane}"): ${r.charter}\n\n${r.prompt}`, { paste: true, send: true });
   // A lane you opened yourself: its parent session hears about it with your next message there.
-  if (byUser && parent.claudeRunning) headsUp(parent.id, `the user opened the "${r.lane}" lane beside this session (a sub-tab running ${lane.agent === 'claude' ? 'Claude Code' : who} in the same folder) and gave it this task: "${r.prompt.slice(0, 600)}". ` +
+  if (byUser && parent.claudeRunning) headsUp(parent.id, `the user opened the "${r.lane}" lane beside this session (a sub-tab running ${lane.agent === 'claude' ? 'Claude Code' : who} in the same folder)${r.prompt ? ` and gave it this task: "${r.prompt.slice(0, 600)}"` : ' with no first message, to drive it themselves'}. ` +
     'Treat it as a subtask of this session that is in hand elsewhere: do not do it here too. The user can switch between the two, and may bring its result back here.');
+  const pureNote = lane.pure ? ' pure (nothing on top: no skills, plugins, MCP servers, instruction files, charter or preamble)' : '';
   return { text: existing
-    ? `The "${r.lane}" lane was already open beside this session${lane.agent !== 'claude' ? `, running ${who}` : ''}. The prompt is being sent to it. Drop the task here.`
-    : `Opened the "${r.lane}" lane as a sub-tab beside this session, running ${lane.agent === 'claude' ? 'Claude Code' : who}${lane.raw ? ' raw (no skills, plugins, MCP servers or instruction files)' : ''}${r.model ? ` with the model "${r.model}"` : ''}. The prompt is sent to it as soon as ${who} is up (and after any trust question the user answers there). Drop the task here.` +
+    ? `The "${r.lane}" lane was already open beside this session${lane.agent !== 'claude' ? `, running ${who}` : ''}. ${r.prompt ? 'The prompt is being sent to it. Drop the task here.' : 'Nothing was sent to it.'}`
+    : `Opened the "${r.lane}" lane as a sub-tab beside this session, running ${lane.agent === 'claude' ? 'Claude Code' : who}${pureNote}${r.model ? ` with the model "${r.model}"` : ''}. ` +
+      (r.prompt ? `The prompt is sent to it as soon as ${who} is up (and after any trust question the user answers there). Drop the task here.` : `No first message was sent: the session is the user's to drive.`) +
       (lane.reportTo ? ' You will be told here when it stops; do not poll it.' : '') };
 }
 
@@ -1353,9 +1359,9 @@ server.on('upgrade', (req, sock, head) => {
         // The + on a tab: a lane you open yourself. Claude starts in it and your prompt is sent.
         const str = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
         const lane = str(m.lane, 40).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'lane';
-        const prompt = str(m.prompt, 6000);
-        if (!prompt) { send(ws, { type: 'toast', text: 'Say what the lane should do first.' }); return; }
-        const out = openLane(tab.id, { lane, charter: str(m.charter, 3000), prompt, agent: agentOf(m.agent), model: modelName(m.model), raw: m.raw === true }, true);
+        const prompt = str(m.prompt, 6000), pure = m.pure === true;
+        if (!prompt && !pure) { send(ws, { type: 'toast', text: 'Say what the lane should do first.' }); return; }
+        const out = openLane(tab.id, { lane, charter: str(m.charter, 3000), prompt, agent: agentOf(m.agent), model: modelName(m.model), pure }, true);
         if (out.isError) send(ws, { type: 'toast', text: out.text });
       }
       else if (m.type === 'resize') tab.resize(m.cols | 0, m.rows | 0);

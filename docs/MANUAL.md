@@ -44,9 +44,11 @@ are left out of it.
 the one you are in, in the same folder. The tab on the left stays one row; its sessions line up across the
 top, and clicking the row takes you back to the main one. A session can open a lane itself, or you open
 one with the **+** on a tab (or on the strip, or Session → New lane) and write the task. The form lets you
-pick which installed agent runs it (Claude, Antigravity or Codex) and its model. **Raw** starts Claude or
-Codex bare, without the skills, plugins, MCP servers and instruction files on your computer, for a focused
-task that needs only the files in the folder. A
+pick which installed agent runs it (Claude, Antigravity or Codex) and its model. **Pure** starts Claude or
+Codex with nothing on top: none of the skills, plugins, MCP servers and instruction files on your computer,
+and nothing from Super UI either, no charter and no preamble, only the task you wrote. Leave the task empty
+and the session opens with nothing said to it, for you to drive. It suits a focused job that needs only the
+files in the folder, or a clean look at how the agent behaves on its own. A
 Claude session can do the same when you ask it to ("use Codex to check this"), and can pass a larger
 request to the Steward. A session that opens a lane is told each time that lane stops, with the end of its
 reply, and can send it the next step, so it can keep a lane going until the task is done. After 20 reports

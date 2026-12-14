@@ -83,8 +83,8 @@ export class Tab {
   /** The lane this tab runs, if a session opened it as one; `charter` is that lane's scope, told to Claude at launch. */
   lane = '';
   charter = '';
-  /** Started bare, without skills, plugins or MCP servers (so, for Claude, without the app's own note and tools either). */
-  raw = false;
+  /** Started pure: no skills, plugins, MCP servers or instruction files, and nothing from the app either (no note, tools, charter or preamble). */
+  pure = false;
   /** A lane a session opened and asked to hear back from: that session's tab id. Each time this lane's turn ends, it is told. */
   reportTo = '';
   /** How many times it has been told since you last typed to either of them yourself (see LANE_REPORTS in server.ts). */
