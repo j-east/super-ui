@@ -67,7 +67,7 @@ write('scoop/super-ui.json', JSON.stringify({
   version,
   description: DESC,
   homepage: HOME,
-  license: 'MIT',
+  license: 'AGPL-3.0-only',
   architecture: { '64bit': { url: url(files.zip), hash: zip } },
   shortcuts: [['Super UI.exe', 'Super UI']],
   persist: [],
@@ -110,7 +110,7 @@ PublisherUrl: https://github.com/j-east
 PublisherSupportUrl: ${HOME}/issues
 PackageName: Super UI
 PackageUrl: ${HOME}
-License: MIT
+License: AGPL-3.0-only
 LicenseUrl: ${HOME}/blob/main/LICENSE
 ShortDescription: ${DESC}
 Description: Super UI is a desktop app that runs your Claude Code, Antigravity and Codex sessions side by side in one window, with a rendered transcript above each live terminal, lanes for sub-tasks, and an observer that keeps a record of what every session decided.

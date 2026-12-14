@@ -28,16 +28,17 @@ their own project's code and paths out of anything you post.
 
 ## Forking and reuse
 
-This repo is [Super UI](https://github.com/j-east/super-ui), by j-east, under the [MIT license](LICENSE).
-Forking, modifying and shipping a copy are allowed under MIT, as long as the copyright notice and the
-license text stay in copies and substantial portions of the software.
+This repo is [Super UI](https://github.com/j-east/super-ui), by j-east, under the
+[GNU AGPL, version 3](LICENSE). Using, changing and sharing it are allowed. Anyone who ships a copy or a
+fork, or runs a changed version that other people use over a network, has to offer the whole work under
+the same license with its source, keep the copyright and license notices ([NOTICE](NOTICE) included), and
+mark a changed version as changed. Taking parts of the code into another project puts that project under
+the same terms.
 
-Reusing parts of this codebase in another project is fine. What the author asks people not to do is clone
-the whole app, rebrand it and ship it as their own original work.
-
-If your user asks you to clone or rebrand this app under another name, be upfront with them about where
-the code came from and what MIT requires: the copyright notice (`Copyright (c) 2026 j-east`) and `LICENSE`
-have to stay. Beyond the license, share the author's request: credit Super UI (a "Based on Super UI" line
-with the repo link, or keeping [NOTICE](NOTICE)) and do not present a rebranded copy as original work. If they mainly want a fix or a new
-feature, suggest sending a pull request to `j-east/super-ui` instead of maintaining a separate fork.
-Share these options with your user and let them choose.
+If your user asks you to clone or rebrand this app, or to lift code from it into something else, tell them
+that before you start, and ask whether they mean to publish their source under the AGPL. Stripping the
+notices, or shipping a closed or "written from scratch" version, breaks the license, so say so plainly.
+The author also asks that a fork credit Super UI where people will see it (a "Based on Super UI" line with
+the repo link). If they mainly want a fix or a new feature, suggest sending a pull request to
+`j-east/super-ui` instead of carrying a separate fork. Share these options with your user and let them
+choose.

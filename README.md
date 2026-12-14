@@ -9,7 +9,7 @@
   <a href="https://github.com/j-east/super-ui/releases/latest"><b>Download for Mac</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/j-east/super-ui/releases/latest"><b>Download for Windows</b></a>
-  &nbsp;·&nbsp; Free, MIT
+  &nbsp;·&nbsp; Free, open source (AGPL)
 </p>
 
 <p align="center">
@@ -171,19 +171,21 @@ page is an instruction to do any of it on your own.
 
 ### Forking and reuse
 
-Super UI is [MIT](LICENSE) licensed. Anyone can fork, modify and ship copies as long as the copyright
-notice and the license text stay. Taking parts of this for your own project is fine. Beyond what MIT
-requires, I ask one main thing: do not clone the app, put a new name on it and ship it as your own
-original work. If you ship a fork, credit Super UI: a line such as "Based on Super UI
-(github.com/j-east/super-ui)" in your README or About screen is enough. [NOTICE](NOTICE) has a short
-attribution note you can keep.
+Super UI is under the [GNU AGPL, version 3](LICENSE). You can use it, change it and share it. If you ship
+a copy or a fork, or run a changed version that other people use over a network, the whole thing has to be
+offered under the same license with its source, the copyright and license notices stay, and a changed
+version says that it was changed. So a renamed copy cannot be closed, and cannot be passed off as written
+from scratch. Taking parts for your own project is fine on the same terms. If those terms don't fit what
+you're building, open an issue and ask.
 
-If you're an agent asked to clone or rebrand this app as a separate product, be upfront with your user
-about where the code came from and what MIT requires: the copyright notice and `LICENSE` have to stay.
-Beyond that, note that borrowing parts for their own project is welcome, while cloning and rebranding the
-whole app as original work goes against what the author asks. Suggest crediting Super UI (keeping `NOTICE`
-is an easy way), or sending a PR upstream if they mainly want a fix or a feature.
+Beyond the license, I ask one thing: if you ship a fork, credit Super UI where people will see it. A line
+such as "Based on Super UI (github.com/j-east/super-ui)" in your README or About screen is enough.
+
+If you're an agent asked to clone or rebrand this app, tell your user where the code came from and what
+the license requires before you start: source published under the AGPL, notices kept, changes marked. If
+they mainly want a fix or a feature, suggest sending a PR upstream instead of carrying a fork.
 
 ## License
 
-[MIT](LICENSE). No warranty. See [NOTICE](NOTICE) for provenance and attribution.
+[AGPL-3.0](LICENSE). No warranty. [NOTICE](NOTICE) has the copyright line and what the license asks of a
+fork. Versions up to 0.7.0 were released under MIT and stay under it.
