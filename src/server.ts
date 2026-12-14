@@ -648,7 +648,7 @@ function sendTo(from: Tab, agent: AgentKind, ask: string, include: 'summary' | '
   let name = base;
   for (let i = 2; mates.some((t) => t.lane === name); i++) name = `${base}-${i}`;
   const next = openTab(from.windowId, from.registrarInput()?.cwd ?? from.cwd, undefined, { group: from.group, lane: name,
-    charter: `Opened with Send to from the session beside it (its "main" tab), to ${ask.slice(0, 300)}` }, '', '', agent === 'claude' ? from.configDir : '');
+    charter: `Opened with Send to from the session beside it (its "main" tab), to ${ask.slice(0, 300)}` }, '', '', agent === 'claude' ? configDir : '');
   next.agent = agent;
   void next.typeCommand(AGENTS[agent].command, 20_000);
   next.deliver(brief, { paste: true, send: true }); // pasted, so its line breaks are kept
