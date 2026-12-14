@@ -1,6 +1,6 @@
 cask "super-ui" do
-  version "0.6.1"
-  sha256 "a6ee7fd1e3d40037de175033ea48ceeb9cba46ded37e381d0457e3eaf0fc9f32"
+  version "0.7.0"
+  sha256 "14c63d868e0c22d19a850eb3b8937cbb9de3fbdeb53aada0e37bc12e6c6e3e31"
 
   url "https://github.com/j-east/super-ui/releases/download/v#{version}/Super-UI-#{version}-arm64.zip"
   name "Super UI"
