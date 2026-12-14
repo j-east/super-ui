@@ -181,6 +181,6 @@ export function welcomeEl(view) {
   acc.addEventListener('click', () => openAccounts());
   foot.append(acc);
   if (info?.claude?.version) foot.append(h('span', 'wl-ver', `Claude Code ${info.claude.version.replace(/\s*\(Claude Code\)/, '')}`));
-  root.append(foot);
+  head.after(foot); // under the title, so Accounts is seen without scrolling past the session list
   return root;
 }
