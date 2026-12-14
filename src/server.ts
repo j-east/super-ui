@@ -284,10 +284,10 @@ setInterval(() => {
   for (const ws of clients.keys()) send(ws, { type: 'grokbots', bots, main: grokbotAgent() });
 }, 20_000).unref();
 
-/** Saved workspaces for a list: the ones not open in any window first, most recently closed at the top. */
+/** Saved workspaces for a list, most recently saved first. Every saved one is in it, open in a window or not. */
 function workspaceList() {
   const open = new Set(windowWorkspace.values());
-  return listWorkspaces().map((w) => ({ ...w, open: open.has(w.name) })).sort((a, b) => Number(a.open) - Number(b.open));
+  return listWorkspaces().map((w) => ({ ...w, open: open.has(w.name) }));
 }
 /** A name for a window nobody has named: the folder most of its sessions work in. */
 function nameFor(win: string): string {

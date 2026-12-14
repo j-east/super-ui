@@ -1,5 +1,6 @@
 // Workspaces modal. A window with a workspace shows that workspace's properties (rename, what is in
-// it, close it); a window without one shows the saved list (name this window, reopen or delete).
+// it, close it); a window without one shows how to name it. Both show the full saved list underneath,
+// open or not, so nothing you saved is ever out of sight.
 // The server owns the files; this only renders the list it sends and posts commands back.
 
 const h = (tag, cls, text) => {
@@ -44,7 +45,7 @@ export function initWorkspaces({ send, tabs, activeId, onClose, tilde = (p) => p
         <button class="primary" type="submit">Save</button></form>
       <div class="ws-replace" hidden>Replaces the saved workspace with this name.</div>
     </section>
-    <section class="ws-saved"><h3>Saved</h3><div class="ws-list"></div></section>`;
+    <section class="ws-saved"><h3>All workspaces</h3><div class="ws-list"></div></section>`;
   document.body.append(dlg);
   const $ = (s) => dlg.querySelector(s);
   const input = $('#ws-name');
@@ -116,7 +117,7 @@ export function initWorkspaces({ send, tabs, activeId, onClose, tilde = (p) => p
   }
   function showView() {
     $('.ws-props').hidden = !current;
-    $('.ws-save').hidden = $('.ws-saved').hidden = !!current;
+    $('.ws-save').hidden = !!current;
     $('h2').textContent = current ? 'Workspace' : 'Workspaces';
     if (!current) return;
     if (document.activeElement !== rename) rename.value = current;
@@ -144,20 +145,36 @@ export function initWorkspaces({ send, tabs, activeId, onClose, tilde = (p) => p
     box.replaceChildren();
     if (!list.length) { box.append(h('div', 'ws-empty', 'Nothing saved yet. Save this window above to reopen its sessions later.')); return; }
     for (const w of list.filter((x) => !x.covered)) {
-      const card = h('div', 'ws-card');
+      const here = w.open && w.name === current; // the workspace this very window is
+      const card = h('div', 'ws-card' + (w.open ? ' open' : ''));
       const info = h('button', 'ws-info');
-      info.title = 'Open these tabs in this window and resume their Claude sessions';
+      info.title = here ? 'You are in this workspace now' : w.open ? 'Open in another window: bring it to the front'
+        : 'Open these tabs in this window and resume their Claude sessions';
       const top = h('div', 'ws-top');
-      top.append(h('b', null, w.name), h('span', 'ws-muted', `${w.tabs} tab${w.tabs === 1 ? '' : 's'} · ${w.open ? 'open in a window now' : `closed ${when(w.savedAt)}`}`));
+      const state = here ? 'this window' : w.open ? 'open in another window' : `closed ${when(w.savedAt)}`;
+      top.append(h('b', null, w.name), h('span', 'ws-muted', `${w.tabs} tab${w.tabs === 1 ? '' : 's'} · ${state}`));
       const titles = h('ul', 'ws-titles');
       for (const t of w.titles.slice(0, 4)) titles.append(h('li', null, t));
       if (w.titles.length > 4) titles.append(h('li', 'ws-muted', `+${w.titles.length - 4} more`));
       info.append(top, titles);
-      info.onclick = () => { send({ type: 'open-workspace', name: w.name }); close(); };
+      const go = () => { send({ type: 'open-workspace', name: w.name }); close(); };
 
       const actions = h('div', 'ws-actions');
-      const open = h('button', 'primary', 'Open');
-      open.onclick = info.onclick;
+      const open = h('button', 'primary', here ? 'Reopen' : w.open ? 'Show' : 'Open');
+      if (here) {
+        // Two steps, like Delete: the first says where you are, the second brings back any of its sessions that are closed.
+        let armed;
+        open.onclick = () => {
+          if (!armed) {
+            open.textContent = 'Reopen closed sessions?'; open.classList.add('armed');
+            armed = setTimeout(() => { armed = null; open.textContent = 'Reopen'; open.classList.remove('armed'); }, 4000);
+            return;
+          }
+          clearTimeout(armed);
+          go();
+        };
+        info.onclick = () => open.onclick();
+      } else info.onclick = open.onclick = go;
       const del = h('button', 'ws-del', 'Delete');
       let armed;
       del.onclick = () => {

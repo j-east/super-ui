@@ -546,6 +546,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
   @objc func toggleSplit(_ s: Any?) { keyPane?.js("window.cp?.toggleSplit()") }
   @objc func toggleInbox(_ s: Any?) { keyPane?.js("window.cp?.toggleInbox()") }
   @objc func prevTab(_ s: Any?) { keyPane?.js("window.cp?.prevTab()") }
+  @objc func goBack(_ s: Any?) { keyPane?.js("window.cp?.back()") }
+  @objc func goForward(_ s: Any?) { keyPane?.js("window.cp?.forward()") }
   @objc func jumpToWaiting(_ s: Any?) { keyPane?.js("window.cp?.jumpToAttention()") }
   @objc func redraw(_ s: Any?) { keyPane?.js("window.cp?.redraw()") }
   @objc func reload(_ s: Any?) { keyPane?.web.reload() }
@@ -649,6 +651,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     _ = add("View", [
       item("Next Tab", #selector(nextTab(_:)), "]", [.command, .shift]),
       item("Previous Tab", #selector(prevTab(_:)), "[", [.command, .shift]),
+      item("Back", #selector(goBack(_:)), "["),
+      item("Forward", #selector(goForward(_:)), "]"),
       item("Jump to Waiting Tab", #selector(jumpToWaiting(_:)), "j"),
       .separator(),
       item("Split View", #selector(toggleSplit(_:)), "\\"),

@@ -22,9 +22,16 @@ finished, who's still going. Answer questions right from the list.
 
 **Side by side.** Split the window and watch two sessions at once, or four in a grid: the Split button steps from one pane to two to four and back.
 
+**Back and forward.** The `‹` and `›` buttons by the tab list (`⌘[` and `⌘]`) walk the sessions you have
+been in, like a browser's history: back to the one before this, forward to the one you came from. Going
+somewhere else by any other means starts from there.
+
 **Pick up where you left off.** Every window becomes a workspace as you use it: it names itself after
 the project and saves itself as tabs come and go. Close it, reopen it tomorrow, and every conversation
-resumes. Closed a tab by accident? `⌘Z` brings it back. And when Claude Code asks whether you trust a
+resumes. The Workspaces list shows every one you have, open or not: one open in another window says so,
+and **Show** brings that window to the front; the one you are in offers **Reopen** for any of its sessions
+that are closed. A workspace the app named itself is dropped once eight newer ones exist, unless it holds
+two or more conversations; rename it to keep it for good. Closed a tab by accident? `⌘Z` brings it back. And when Claude Code asks whether you trust a
 folder you already said yes to in the app, the app answers for you and says so.
 
 The app keeps the last few versions of each workspace. If one ever comes back empty or unreadable, opening it
@@ -327,6 +334,7 @@ On Windows, use `Ctrl+Shift` where the Mac uses `⌘` (so `Ctrl+Shift+T` for a n
 | `⌘W` | Close tab |
 | `⌘Z` | Reopen the tab you just closed |
 | `⌘B` | Show or hide the tab list |
+| `⌘[` / `⌘]` | Back to the session you were in, and forward again |
 | `⌘I` | Inbox |
 | `⌘J` | Jump to a session that is waiting on you |
 | `⌘\` | Split view: two panes, then four, then one |

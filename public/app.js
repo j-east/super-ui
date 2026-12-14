@@ -82,7 +82,7 @@ function focusPane(p) {
   setDockFocus(false);
   p.setFocused(panes.length > 1);
   active = p.view;
-  if (active) { active.attention = null; active.focusInput(); touch(active.id); }
+  if (active) { active.attention = null; active.focusInput(); touch(active.id); navRecord(active.id); }
   tellActive();
   renderTabs();
 }
@@ -90,6 +90,41 @@ function touch(id) {
   const i = recent.indexOf(id); if (i >= 0) recent.splice(i, 1); recent.unshift(id);
   const v = views.get(id); if (v) lastInGroup.set(v.group, id);
 }
+
+// ---------- back and forward: the sessions you have been in, in order, like a browser's history ----------
+// Going to a tab any other way (click, ⌘1, a jump) starts a new branch and drops what was ahead.
+const nav = { back: [], fwd: [], cur: null, moving: false };
+function navRecord(id) {
+  if (nav.moving || id === nav.cur) return;
+  if (nav.cur) { nav.back.push(nav.cur); if (nav.back.length > 200) nav.back.shift(); }
+  nav.cur = id;
+  nav.fwd.length = 0;
+  navButtons();
+}
+/** A tab is gone: it drops out of the history rather than leaving a dead stop in it. */
+function navForget(id) {
+  for (const s of [nav.back, nav.fwd]) { let i; while ((i = s.indexOf(id)) >= 0) s.splice(i, 1); }
+  if (nav.cur === id) nav.cur = null;
+  navButtons();
+}
+function navStep(from, to) {
+  let id = null;
+  while (from.length && !views.has(id = from.pop())) id = null;
+  if (!id) { navButtons(); return; }
+  if (nav.cur && views.has(nav.cur)) to.push(nav.cur);
+  nav.cur = id;
+  nav.moving = true;
+  try { activate(id); } finally { nav.moving = false; }
+  navButtons();
+}
+const goBack = () => navStep(nav.back, nav.fwd);
+const goForward = () => navStep(nav.fwd, nav.back);
+function navButtons() {
+  $('back-btn').disabled = !nav.back.some((id) => views.has(id));
+  $('fwd-btn').disabled = !nav.fwd.some((id) => views.has(id));
+}
+$('back-btn').onclick = goBack;
+$('fwd-btn').onclick = goForward;
 
 // ---------- lanes: a tab and the sessions it opened share one row in the list ----------
 // Tabs with the same `group` are one row on the left; the row's sessions are the strip across the top.
@@ -1040,6 +1075,8 @@ window.cp = {
   closeTab: () => { if (!active) return false; send({ type: 'close-tab', tab: active.id }); return true; },
   nextTab: () => cycle(1),
   prevTab: () => cycle(-1),
+  back: () => goBack(),
+  forward: () => goForward(),
   activate: (id) => activate(String(id)),
   jumpToAttention: () => jumpToAttention(),
   redraw: () => panes.forEach((p) => p.view?.redraw()),
@@ -1077,6 +1114,10 @@ document.addEventListener('keydown', (e) => {
   if (registrar.isOpen) { if (e.key === 'Escape') { registrar.close(); e.preventDefault(); e.stopPropagation(); } return; }
   if (e.metaKey && !e.shiftKey && e.key === 'b' && !typingInField()) { toggleSidebar(); e.preventDefault(); e.stopPropagation(); return; } // ⌘B tab list
   if (e.metaKey && e.key === '\\') { cycleSplit(); e.preventDefault(); e.stopPropagation(); return; } // ⌘\ split / unsplit
+  if ((e.metaKey || (e.ctrlKey && e.shiftKey)) && !e.altKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !(e.metaKey && e.shiftKey)) { // ⌘[ ⌘] back / forward
+    if (e.code === 'BracketLeft') goBack(); else goForward();
+    e.preventDefault(); e.stopPropagation(); return;
+  }
   if (e.metaKey && /^[1-9]$/.test(e.key)) {          // ⌘1..9: switch tab
     const v = tabViews()[Number(e.key) - 1];
     if (v) { activate(v.id); e.preventDefault(); e.stopPropagation(); }
@@ -1221,6 +1262,7 @@ function onMessage(m) {
     platform = m.platform;
     for (const v of views.values()) v.dispose();
     views.clear(); active = null; toldActive = null; recent.length = 0;
+    nav.back.length = 0; nav.fwd.length = 0; nav.cur = null; navButtons();
     while (panes.length > 1) unsplit(panes[1]);
     panes[0].clear();
     dockPane.clear(); dock.hidden = true; setDockFocus(false);
@@ -1312,6 +1354,7 @@ function onMessage(m) {
       const holder = paneOf(v);
       v.dispose(); views.delete(m.tab);
       const ri = recent.indexOf(m.tab); if (ri >= 0) recent.splice(ri, 1);
+      navForget(m.tab);
       if (v.role === 'steward') {
         dockPane.clear();
         if (stewardRestart) { stewardRestart = false; send({ type: 'steward' }); } else closeDock(false);

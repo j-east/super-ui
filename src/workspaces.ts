@@ -24,7 +24,7 @@ export interface WorkspaceTab { cwd: string; sessionId: string | null; title: st
   configDir?: string }
 /** `auto`: the app named it (from the project folder); it has not been renamed by you. */
 export interface Workspace { name: string; savedAt: string; createdAt?: string; auto?: boolean; active: number; tabs: WorkspaceTab[] }
-export interface WorkspaceInfo { name: string; savedAt: string; createdAt: string; auto: boolean; tabs: number; titles: string[]; folders: string[]; covered: boolean;
+export interface WorkspaceInfo { name: string; savedAt: string; createdAt: string; auto: boolean; tabs: number; /** How many of the tabs hold a conversation. */ held: number; titles: string[]; folders: string[]; covered: boolean;
   /** Where this workspace is saved, and each tab's name with its Claude Code session log (if it has one). */
   file: string; sessions: { title: string; log: string }[] }
 
@@ -118,8 +118,12 @@ export function renameWorkspace(from: string, to: string): boolean {
 }
 
 /** Keep only the newest `keep` workspaces the app named itself, leaving alone any in `inUse`. */
+/**
+ * Drop the oldest of the workspaces the app named itself, past `keep`. One holding two or more conversations
+ * is never dropped: a window you worked in for a day is not junk because single-tab windows came after it.
+ */
 export function pruneAutoWorkspaces(keep: number, inUse: Set<string>): void {
-  for (const w of listWorkspaces().filter((x) => x.auto && !inUse.has(x.name)).slice(keep)) deleteWorkspace(w.name);
+  for (const w of listWorkspaces().filter((x) => x.auto && !inUse.has(x.name)).slice(keep)) if (w.held < 2) deleteWorkspace(w.name);
 }
 
 export function loadWorkspace(name: string): Workspace | null {
@@ -151,6 +155,7 @@ export function listWorkspaces(): WorkspaceInfo[] {
   // A safety-net save whose sessions are all in a real workspace is the same thing twice: mark it so lists can skip it.
   const owned = new Set(all.filter((w) => !SAFETY_NAME.test(w.name)).flatMap((w) => w.tabs.map((t) => t.sessionId).filter(Boolean)));
   return all.map((w) => ({ name: w.name, savedAt: w.savedAt, createdAt: w.createdAt ?? w.savedAt, auto: !!w.auto, tabs: w.tabs.length,
+    held: w.tabs.filter((t) => t.sessionId).length,
     titles: w.tabs.map((t) => t.label?.label || t.title), folders: [...new Set(w.tabs.map((t) => t.cwd))],
     file: fileFor(w.name),
     sessions: w.tabs.map((t) => ({ title: t.label?.label || t.title, log: !t.sessionId ? '' : t.agent === 'agy' ? agyTranscript(t.sessionId) : t.agent === 'codex' ? codexTranscript(t.sessionId) ?? '' : path.join(projectDirFor(t.cwd, t.configDir), `${t.sessionId}.jsonl`) })),
