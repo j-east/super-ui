@@ -689,6 +689,8 @@ body.side-collapsed #side-top { margin: 6px 4px 0; }
 .ln-more summary { cursor: pointer; }
 .ln-more textarea { margin-top: 6px; }
 /* ---------- accounts ---------- */
+.acct-mark { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; font: 600 10px/15px -apple-system, sans-serif; color: var(--muted); vertical-align: 1px; white-space: nowrap; }
+.acct-mark.limited { color: var(--accent); border-color: var(--accent); }
 .ac-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 12px; }
 .ac-row { border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; }
 .ac-top { display: flex; align-items: center; gap: 8px; }

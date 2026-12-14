@@ -25,6 +25,19 @@ export const accountName = (configDir) => state.list.find((a) => a.configDir ===
 export const isDefaultAccount = (configDir) => (state.list.find((a) => a.isDefault)?.configDir ?? '') === (configDir || '');
 export const accountLimit = (configDir) => state.list.find((a) => a.configDir === (configDir || ''))?.limit ?? null;
 
+/**
+ * The small mark a tab on a non-default account carries (its name), so you can see whose usage limit it
+ * runs against. Nothing for the default account, for another agent, or while there is only one account.
+ */
+export function accountMark(v) {
+  if (!state.on || v.agent !== 'claude' || isDefaultAccount(v.configDir)) return [];
+  const name = accountName(v.configDir);
+  const limit = accountLimit(v.configDir);
+  const m = h('span', 'acct-mark' + (limit ? ' limited' : ''), name);
+  m.title = `Runs under the "${name}" account` + (limit ? `, which hit a usage limit ${ago(limit.at)}` : '');
+  return [m];
+}
+
 /** The picker's last choice: 'auto', or an account's directory. */
 export function chosenAccount() {
   const v = localStorage.getItem('account');

@@ -8,7 +8,7 @@ import { Pane } from './pane.js';
 import { initInbox } from './inbox.js';
 import { initRegistrar } from './registrar.js';
 import { initLater } from './later.js';
-import { initAccounts, setAccounts, accountError, openAccounts, accountsOn, fillAccountSelect } from './accounts.js';
+import { initAccounts, setAccounts, accountError, openAccounts, accountsOn, fillAccountSelect, accountMark, accountName } from './accounts.js';
 
 const $ = (id) => document.getElementById(id);
 // Hosted by the native app? (WKWebView script bridge) Otherwise a plain browser window.
@@ -143,6 +143,7 @@ function renderLanes() {
     name.className = 'lane-name';
     name.textContent = v.lane || 'main';
     name.prepend(v.markEl());
+    name.append(...accountMark(v)); // which login it runs under, when not the default one
     const what = document.createElement('span');
     what.className = 'lane-what';
     what.textContent = tabLabel(v) || '';
@@ -271,6 +272,7 @@ function renderTabs() {
     const head = tabLabel(v) || v.title || v.name;
     main.textContent = head + (v.lunatic ? ' 🌀' : '');
     main.prepend(v.markEl());
+    main.append(...accountMark(v));
     if (v.by === 'steward') { const by = document.createElement('span'); by.className = 'tby'; by.textContent = '✦'; by.title = 'Opened by the Steward'; main.prepend(by); }
     name.append(main);
     const lanes = members.filter((x) => x !== v);
@@ -288,7 +290,7 @@ function renderTabs() {
         const d = document.createElement('span');
         d.className = 'tdot' + (x.busy ? ' busy' : '') + (x.attention === 'input' ? ' input' : x.attention ? ' done' : '');
         const nm = document.createElement('span'); nm.className = 'tlane-name'; nm.textContent = x.lane || 'session';
-        row.append(d, x.markEl(), nm);
+        row.append(d, x.markEl(), nm, ...accountMark(x));
         const what = tabLabel(x) || (x.pending ? 'starting…' : '');
         if (what) { const w = document.createElement('span'); w.className = 'tlane-what'; w.textContent = what; row.append(w); }
         row.title = `Lane: ${x.lane || 'session'}${x.mark.trim() ? ` (${x.agentName})` : ''}${what ? `\n${what}` : ''}\nRight-click for more`;
@@ -355,6 +357,7 @@ function showTabCard(t, v, n) {
     const state = v.mode !== 'claude' ? 'Shell' : v.attention === 'input' ? 'Waiting for you'
       : v.busy ? 'Working…' : v.attention ? 'Finished' : 'Ready';
     if (v.by === 'steward') tabCard.append(row('tc-title', '✦ Opened by the Steward'));
+    if (accountsOn() && v.agent === 'claude') tabCard.append(row('tc-title', `Account: ${accountName(v.configDir)}`));
     tabCard.append(row('tc-meta', `${state}${v.mode === 'claude' && v.agent !== 'claude' ? ` · ${v.agentName}${v.agent === 'codex' ? ' (beta)' : ''}` : ''} · ${v.tilde(v.cwd)}${n <= 9 ? ` · ⌘${n}` : ''}`));
     tabCard.hidden = false;
     const r = t.getBoundingClientRect();
