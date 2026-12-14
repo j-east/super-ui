@@ -13,6 +13,7 @@ import { projectRoot } from './registrar.js';
 import { Screen, type Bottom, type Dialog } from './screen.js';
 import { isOwnFolder, isTrusted, rememberTrust } from './prefs.js';
 import { cachedLabel, maybeLabel, type Label } from './labeler.js';
+import { startedUnder } from './accounts.js';
 import { TranscriptFollower, projectDirFor, resumedSessionId, sessionIdForPid, findTranscript, type Entry } from './transcript.js';
 
 export type Emit = (msg: Record<string, unknown>) => void;
@@ -83,9 +84,9 @@ export class Tab {
   /** The lane this tab runs, if a session opened it as one; `charter` is that lane's scope, told to Claude at launch. */
   lane = '';
   charter = '';
-  /** Started pure: no skills, plugins, MCP servers or instruction files, and nothing from the app either (no note, tools, charter or preamble). */
-  /** The Claude Code configuration directory this tab's sessions run under (its account); '' for the default one. */
+  /** The Claude Code configuration directory this tab's sessions run under (its account); '' for the main one. */
   configDir = '';
+  /** Started pure: no skills, plugins, MCP servers or instruction files, and nothing from the app either (no note, tools, charter or preamble). */
   pure = false;
   /** A lane a session opened and asked to hear back from: that session's tab id. Each time this lane's turn ends, it is told. */
   reportTo = '';
@@ -154,8 +155,15 @@ export class Tab {
         this.follower = this.agy ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.agy.locate, agyParser)
           : this.codex ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.codex.locate, codexParser)
           : new TranscriptFollower(dir, p.startedAt - 3000, events, resumedSessionId(dir, p.args), () => {
-            const id = sessionIdForPid(p.pid, home);
-            return id ? { file: findTranscript(id, dir, home) } : null;
+            let id = sessionIdForPid(p.pid, this.configDir);
+            if (!id) {
+              // Started under another account by hand (an alias that sets CLAUDE_CONFIG_DIR): the account whose
+              // record names this very process is the one it runs under, and the tab follows it.
+              const real = startedUnder(p.pid, p.startedAt);
+              if (real !== null && real !== this.configDir) { this.configDir = real; id = sessionIdForPid(p.pid, real); this.emit(this.modeMsg()); }
+            }
+            const at = this.configDir === home ? dir : projectDirFor(p.cwd, this.configDir);
+            return id ? { file: findTranscript(id, at, this.configDir) } : null;
           });
         this.emit({ type: 'transcript-reset', file: null, entries: [] });
         this.setLabel(null);
@@ -506,7 +514,7 @@ export class Tab {
     // `mode: 'claude'` is "an agent is running"; `agent` says which.
     // `linked`: an Antigravity tab whose project has the Registrar plugin (see agyplugin.ts).
     const linked = this.agent === 'agy' && agyConnected(projectRoot(c?.cwd ?? this.shellCwd));
-    return c ? { mode: 'claude', agent: c.kind, linked, cwd: c.cwd } : { mode: 'shell', agent: this.agent, linked, cwd: this.shellCwd };
+    return c ? { mode: 'claude', agent: c.kind, linked, cwd: c.cwd, configDir: this.configDir } : { mode: 'shell', agent: this.agent, linked, cwd: this.shellCwd, configDir: this.configDir };
   }
   /** Tell the page again what this tab runs (after its project was connected or disconnected). */
   refreshMode(): void { this.emit(this.modeMsg()); }

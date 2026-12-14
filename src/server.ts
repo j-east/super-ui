@@ -19,6 +19,7 @@ import { outsideSessions, endOutside } from './outside.js';
 import { welcomeInfo } from './setup.js';
 import { cachedLabel } from './labeler.js';
 import { WIN, DATA_DIR, INSTALL_CLAUDE, shq, cdCommand } from './platform.js';
+import { envCommand, andThen } from './platform.js';
 import { stopProcHelper, type AgentKind } from './procwatch.js';
 import { AGENTS, agentOf } from './agents.js';
 import { hasAgy, hasCodex } from './installed.js';
@@ -34,8 +35,8 @@ import { scheduling, setScheduling, grokbotAgent, phoneView, skipVersion, setSki
 import { findSessions } from './findsession.js';
 import { sessionText } from './steward.js';
 import { findTranscript, parseLine, projectDirFor, type Entry } from './transcript.js';
+import { DEFAULT_DIR, configDirs, accounts, accountList, hasAccounts, defaultConfigDir, knownConfigDir, pickAccount, addAccount, renameAccount, removeAccount, setDefaultAccount } from './accounts.js';
 import { addLater, digestLater, laterFor, takeLater, pruneOpen, renameLater, reviewTabs, wrapUp, wrapDone } from './later.js';
-import { configDirs } from './accounts.js';
 import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, suspect, restoreVersion, acceptAsIs, SAFETY_NAME, type WorkspaceTab } from './workspaces.js';
 
 // Works from src/ (tsx) and build/ (compiled): both sit one level below the repo root.
@@ -101,7 +102,7 @@ function scheduleRegistrar(): void {
 const registrarFor = (win: string) => registrarMsg(new Set([...tabs.values()].filter((t) => t.windowId === win).map((t) => t.id)));
 initRegistrar(() => [...tabs.values()].flatMap((t) => (t.role ? [] : t.registrarInput() ?? [])), scheduleRegistrar);
 
-function openTab(win: string, cwd: string, claudeArgs?: string[], lane?: { group: string; lane: string; charter: string }, role = '', by = ''): Tab {
+function openTab(win: string, cwd: string, claudeArgs?: string[], lane?: { group: string; lane: string; charter: string }, role = '', by = '', configDir = defaultConfigDir()): Tab {
   const id = String(nextId++);
   // Route by the tab's current window: tabs can be moved between windows.
   const tab: Tab = new Tab(id, win, cwd, (msg) => {
@@ -111,7 +112,8 @@ function openTab(win: string, cwd: string, claudeArgs?: string[], lane?: { group
     if (msg.type === 'activity' && msg.busy === false) pokeRegistrar(); // a turn ended
     if (msg.type === 'attention' && tab.reportTo) laneStopped(tab, msg.reason === 'input');
     if (msg.type === 'mode' || msg.type === 'transcript-reset') scheduleAutosave(); // a session started or changed
-  }, recordToolEnv(id, port, lane?.lane, lane?.charter, role));
+  }, { ...recordToolEnv(id, port, lane?.lane, lane?.charter, role), ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) }); // an account other than the main one: its shell has the variable
+  tab.configDir = configDir;
   tab.role = role;
   tab.by = by;
   tab.group = lane?.group || id;
@@ -178,7 +180,7 @@ function restoreTab(win: string, rec: WorkspaceTab, group?: string): Tab {
   const lane = typeof rec.lane === 'string' && rec.lane ? rec.lane.slice(0, 40) : '';
   const tab = openTab(win, fs.existsSync(rec.cwd) ? rec.cwd : os.homedir(), undefined,
     group || lane ? { group: group ?? '', lane, charter: typeof rec.charter === 'string' ? rec.charter.slice(0, 3000) : '' } : undefined,
-    rec.role === 'steward' ? 'steward' : '', rec.by === 'steward' ? 'steward' : '');
+    rec.role === 'steward' ? 'steward' : '', rec.by === 'steward' ? 'steward' : '', knownConfigDir(rec.configDir)); // under the account it was saved with
   // Workspace files can be edited by hand: only ever type a well-formed session id.
   const id = typeof rec.sessionId === 'string' && UUID.test(rec.sessionId) ? rec.sessionId : null;
   // Waits (up to 20 s) for the new tab's login shell to finish starting before typing.
@@ -208,7 +210,7 @@ const tabRecord = (t: Tab): WorkspaceTab => {
   if (pending && t.sessionId) resumeIds.delete(t.id);
   const sessionId = t.sessionId ?? pending ?? null;
   return { cwd: t.cwd, sessionId, title: t.title, claude: t.claudeRunning || (!!pending && !t.sessionId), label: t.savedLabel,
-    id: t.id, group: t.group, ...(t.lane ? { lane: t.lane, charter: t.charter } : {}), ...(t.role ? { role: t.role } : {}), ...(t.by ? { by: t.by } : {}), ...(t.agent !== 'claude' ? { agent: t.agent } : {}) };
+    id: t.id, group: t.group, ...(t.lane ? { lane: t.lane, charter: t.charter } : {}), ...(t.role ? { role: t.role } : {}), ...(t.by ? { by: t.by } : {}), ...(t.agent !== 'claude' ? { agent: t.agent } : {}), ...(t.configDir ? { configDir: t.configDir } : {}) };
 };
 const worthSaving = (list: Tab[]) => list.some((t) => t.sessionId);
 
@@ -404,12 +406,36 @@ function chooseFolder(tab: Tab): void {
   });
 }
 
+// ---------- accounts ----------
+/** The account of every open Claude tab (running, or about to resume). */
+const openDirs = () => [...tabs.values()].filter((t) => t.agent === 'claude' && (t.claudeRunning || resumeIds.has(t.id))).map((t) => t.configDir);
+const accountsMsg = () => ({ type: 'accounts', on: hasAccounts(), list: accountList(openDirs()) });
+const sendAccounts = () => { for (const ws of clients.keys()) send(ws, accountsMsg()); };
+/** What the page asked for, as a directory: one of the accounts ('' is the main one), anything else is "Auto". */
+function accountFor(want: unknown, not?: string): string {
+  if (typeof want === 'string' && accounts().some((a) => a.configDir === want)) return want;
+  return hasAccounts() ? pickAccount(openDirs(), not) : defaultConfigDir();
+}
+/**
+ * Type `cmd` (which starts Claude Code) in a tab whose shell is already up, under an account: if the tab
+ * is on another one, the variable is changed in its shell first, so everything started there afterwards
+ * is on the new account too. `dir`: go to this folder first.
+ */
+async function launchUnder(tab: Tab, configDir: string, cmd: string, dir?: string, waitMs = 0): Promise<boolean> {
+  const pre = tab.configDir === configDir ? '' : envCommand('CLAUDE_CONFIG_DIR', configDir || (process.env.CLAUDE_CONFIG_DIR ? DEFAULT_DIR : null));
+  const line = pre ? andThen(pre, cmd) : cmd;
+  const ok = await tab.typeCommand(dir ? cdCommand(dir, line) : line, waitMs);
+  if (ok && pre) { tab.configDir = configDir; tab.refreshMode(); scheduleAutosave(); }
+  return ok;
+}
+
 /** Welcome screen: go to one of the recent folders (and optionally start Claude there). */
-function cdTo(tab: Tab, dir: string, launch: boolean, agent: AgentKind = 'claude'): void {
+function cdTo(tab: Tab, dir: string, launch: boolean, agent: AgentKind = 'claude', account?: unknown): void {
   let ok = false;
   try { ok = path.isAbsolute(dir) && fs.statSync(dir).isDirectory(); } catch { /* gone */ }
   if (!ok) { toWindow(tab.windowId, { type: 'toast', text: 'That folder no longer exists' }); return; }
-  void tab.typeCommand(cdCommand(dir, launch ? AGENTS[agent].command : undefined));
+  if (launch && agent === 'claude') void launchUnder(tab, accountFor(account), AGENTS[agent].command, dir);
+  else void tab.typeCommand(cdCommand(dir, launch ? AGENTS[agent].command : undefined));
 }
 
 /**
@@ -417,7 +443,7 @@ function cdTo(tab: Tab, dir: string, launch: boolean, agent: AgentKind = 'claude
  * running Claude with the lane's charter, and the prompt sent as its first message. A pure lane gets
  * neither charter nor preamble, only the prompt, and may open with no message at all for the user to drive.
  */
-function openLane(from: string, r: LaneRequest, byUser = false): { text: string; isError?: boolean } {
+function openLane(from: string, r: LaneRequest, byUser = false, account?: unknown): { text: string; isError?: boolean } {
   const parent = tabs.get(from);
   if (!parent) return { text: 'This tab is no longer open in Super UI.', isError: true };
   const mates = [...tabs.values()].filter((t) => t.group === parent.group && t.windowId === parent.windowId);
@@ -429,7 +455,9 @@ function openLane(from: string, r: LaneRequest, byUser = false): { text: string;
     if ((agent === 'agy' && !hasAgy()) || (agent === 'codex' && !hasCodex())) return { text: `${AGENTS[agent].name} is not installed on this computer.`, isError: true };
     if (r.pure && !AGENTS[agent].pure) return { text: `${AGENTS[agent].name} has no pure start. Open it without pure, or use Claude Code or Codex.`, isError: true };
     // A pure lane carries nothing of the app's: its charter is dropped here, not just withheld.
-    tab = openTab(parent.windowId, parent.registrarInput()?.cwd ?? parent.cwd, undefined, { group: parent.group, lane: r.lane, charter: r.pure ? '' : r.charter });
+    // A lane a session asked for runs under that session's account (its settings, skills and servers are the ones it knows); one you open goes where you chose.
+    tab = openTab(parent.windowId, parent.registrarInput()?.cwd ?? parent.cwd, undefined, { group: parent.group, lane: r.lane, charter: r.pure ? '' : r.charter },
+      '', '', agent !== 'claude' ? '' : byUser ? accountFor(account) : parent.configDir);
     tab.agent = agent;
     tab.pure = !!r.pure;
     const model = r.model ? ` --model "${r.model}"` : '';
@@ -558,7 +586,7 @@ function sendTo(from: Tab, agent: AgentKind, ask: string, include: 'summary' | '
   let name = base;
   for (let i = 2; mates.some((t) => t.lane === name); i++) name = `${base}-${i}`;
   const next = openTab(from.windowId, from.registrarInput()?.cwd ?? from.cwd, undefined, { group: from.group, lane: name,
-    charter: `Opened with Send to from the session beside it (its "main" tab), to ${ask.slice(0, 300)}` });
+    charter: `Opened with Send to from the session beside it (its "main" tab), to ${ask.slice(0, 300)}` }, '', '', agent === 'claude' ? from.configDir : '');
   next.agent = agent;
   void next.typeCommand(AGENTS[agent].command, 20_000);
   next.deliver(brief, { paste: true, send: true }); // pasted, so its line breaks are kept
@@ -685,7 +713,7 @@ function splitSession(tab: Tab): void {
   let name = 'split';
   for (let i = 2; mates.some((t) => t.lane === name); i++) name = `split-${i}`;
   const copy = openTab(tab.windowId, tab.registrarInput()?.cwd ?? tab.cwd, undefined, { group: tab.group, lane: name,
-    charter: 'A copy of the conversation in the tab beside it, taken when the user split it in two. The user will say which direction this copy takes; the other tab keeps the rest.' });
+    charter: 'A copy of the conversation in the tab beside it, taken when the user split it in two. The user will say which direction this copy takes; the other tab keeps the rest.' }, '', '', tab.configDir);
   if (tab.savedLabel) copy.seedLabel(tab.savedLabel);
   void copy.typeCommand(`claude --resume ${sid} --fork-session`, 20_000);
   toWindow(tab.windowId, { type: 'focus-tab', tab: copy.id });
@@ -786,7 +814,7 @@ function stewardTool(from: string, name?: string, args: Record<string, unknown> 
   if (name === 'reopen_session') {
     const it = laterFor(ws).find((i) => `C${i.id}` === handle);
     if (!it || !takeLater(it.id)) return err(`No closed session ${handle}.`);
-    const t = restoreTab(win, { cwd: it.cwd, sessionId: it.sessionId, title: it.label, claude: true, label: { label: it.label, summary: it.summary }, agent: it.agent });
+    const t = restoreTab(win, { cwd: it.cwd, sessionId: it.sessionId, title: it.label, claude: true, label: { label: it.label, summary: it.summary }, agent: it.agent, configDir: it.configDir });
     sendLater();
     return { text: `Reopened "${it.label}" as T${t.id}; its conversation is resuming.` };
   }
@@ -803,7 +831,7 @@ function filePath(tab: Tab, written: string): string | null {
 }
 
 /** Resume a past session in this tab: go to its folder, then `claude --resume <id>`. */
-function resumeIn(tab: Tab, id: string, dir: string): void {
+function resumeIn(tab: Tab, id: string, dir: string, configDir = ''): void {
   if (!UUID.test(id) || tab.claudeRunning) return;
   const has = [...tabs.values()].find((t) => tabRecord(t).sessionId === id);
   if (has) { toWindow(has.windowId, { type: 'focus-tab', tab: has.id, raise: true }); return; } // already open: go to it
@@ -813,7 +841,7 @@ function resumeIn(tab: Tab, id: string, dir: string): void {
   const label = cachedLabel(id);
   if (label) tab.seedLabel(label);
   resumeIds.set(tab.id, id);
-  void tab.typeCommand(cdCommand(dir, `claude --resume ${id}`));
+  void launchUnder(tab, knownConfigDir(configDir), `claude --resume ${id}`, dir); // under the account whose log it is
 }
 /** The project folders a window's workspace covers: its tabs' (open and saved) and its closed tabs'. None for a window that is not a workspace. */
 function workspaceFolders(win: string): string[] {
@@ -1077,6 +1105,7 @@ server.on('upgrade', (req, sock, head) => {
     clearTimeout(windowIdle.get(win));
     windowIdle.delete(win);
     send(ws, { type: 'hello', home: os.homedir(), platform: process.platform, phoneView: phoneView(), version: VERSION });
+    send(ws, accountsMsg());
     const mine = [...tabs.values()].filter((t) => t.windowId === win);
     const front = windowActive.get(win);
     for (const tab of mine) send(ws, { ...tab.snapshot(), tab: tab.id });
@@ -1214,7 +1243,7 @@ server.on('upgrade', (req, sock, head) => {
             const s = await endOutside(i.pid, i.sessionId, ourPids());
             if (!s) { failed++; continue; }
             if ([...tabs.values()].some((t) => t.sessionId === s.sessionId) || [...resumeIds.values()].includes(s.sessionId)) continue; // open here already
-            const tab = restoreTab(win, { cwd: s.cwd, sessionId: s.sessionId, title: s.name || path.basename(s.cwd), claude: true });
+            const tab = restoreTab(win, { cwd: s.cwd, sessionId: s.sessionId, title: s.name || path.basename(s.cwd), claude: true, configDir: s.configDir });
             toWindow(win, { type: 'focus-tab', tab: tab.id });
           }
           if (failed) toWindow(win, { type: 'toast', text: failed === 1 ? 'One session could not be stopped where it runs. It was left alone.' : `${failed} sessions could not be stopped where they run. They were left alone.` });
@@ -1254,7 +1283,7 @@ server.on('upgrade', (req, sock, head) => {
       if (m.type === 'later-open') { // back as a tab, its session resumed
         const it = takeLater(String(m.id));
         if (it) {
-          const t = restoreTab(win, { cwd: it.cwd, sessionId: it.sessionId, title: it.label, claude: true, label: { label: it.label, summary: it.summary }, agent: it.agent });
+          const t = restoreTab(win, { cwd: it.cwd, sessionId: it.sessionId, title: it.label, claude: true, label: { label: it.label, summary: it.summary }, agent: it.agent, configDir: it.configDir });
           toWindow(win, { type: 'focus-tab', tab: t.id });
           sendLater();
         }
@@ -1284,6 +1313,15 @@ server.on('upgrade', (req, sock, head) => {
         return;
       }
       if (m.type === 'reopen-tab') { reopenClosedTab(win); return; }
+      if (m.type === 'accounts-get') { send(ws, accountsMsg()); return; }
+      if (m.type === 'account-add' || m.type === 'account-rename' || m.type === 'account-remove' || m.type === 'account-default') {
+        const dir = typeof m.configDir === 'string' ? m.configDir : '';
+        const err = m.type === 'account-add' ? addAccount(String(m.name ?? '')) : m.type === 'account-rename' ? renameAccount(dir, String(m.name ?? ''))
+          : m.type === 'account-remove' ? removeAccount(dir) : (setDefaultAccount(dir), null);
+        if (err) send(ws, { type: 'account-error', text: err });
+        sendAccounts();
+        return;
+      }
       if (m.type === 'skip-version' && typeof m.version === 'string') { setSkipVersion(m.version); newVersion = null; return; }
       if (m.type === 'registrar-on') { setRegistrarOn(!!m.on); return; }
       if (m.type === 'registrar-run') { runRegistrar(); return; }
@@ -1362,7 +1400,7 @@ server.on('upgrade', (req, sock, head) => {
         const lane = str(m.lane, 40).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'lane';
         const prompt = str(m.prompt, 6000), pure = m.pure === true;
         if (!prompt && !pure) { send(ws, { type: 'toast', text: 'Say what the lane should do first.' }); return; }
-        const out = openLane(tab.id, { lane, charter: str(m.charter, 3000), prompt, agent: agentOf(m.agent), model: modelName(m.model), pure }, true);
+        const out = openLane(tab.id, { lane, charter: str(m.charter, 3000), prompt, agent: agentOf(m.agent), model: modelName(m.model), pure }, true, m.account);
         if (out.isError) send(ws, { type: 'toast', text: out.text });
       }
       else if (m.type === 'resize') tab.resize(m.cols | 0, m.rows | 0);
@@ -1373,10 +1411,13 @@ server.on('upgrade', (req, sock, head) => {
       else if (m.type === 'launch') {
         // Buttons on a tab that already ran an agent (Continue last, Launch) carry on with that one.
         const kind = m.agent ? agentOf(m.agent) : tab.agent;
-        void tab.typeCommand(m.kind === 'continue' ? AGENTS[kind].continueCmd : m.kind === 'resume' ? 'claude --resume' : AGENTS[kind].command);
+        const cmd = m.kind === 'continue' ? AGENTS[kind].continueCmd : m.kind === 'resume' ? 'claude --resume' : AGENTS[kind].command;
+        // A new Claude session goes to the account you picked (or Auto); carrying on with an old one stays where the tab is.
+        if (kind === 'claude' && m.kind !== 'continue' && m.kind !== 'resume' && m.account !== undefined) void launchUnder(tab, accountFor(m.account), cmd);
+        else void tab.typeCommand(cmd);
       }
-      else if (m.type === 'cd' && typeof m.dir === 'string') cdTo(tab, m.dir, !!m.launch, agentOf(m.agent));
-      else if (m.type === 'resume-session' && typeof m.id === 'string' && typeof m.dir === 'string') resumeIn(tab, m.id, m.dir);
+      else if (m.type === 'cd' && typeof m.dir === 'string') cdTo(tab, m.dir, !!m.launch, agentOf(m.agent), m.account);
+      else if (m.type === 'resume-session' && typeof m.id === 'string' && typeof m.dir === 'string') resumeIn(tab, m.id, m.dir, typeof m.configDir === 'string' ? m.configDir : '');
       else if (m.type === 'install-claude') void tab.typeCommand(INSTALL_CLAUDE);
       else if (m.type === 'lunatic') tab.setLunatic(!!m.on);
       else if (m.type === 'session-tool') {

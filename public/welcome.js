@@ -1,6 +1,8 @@
 // The start screen of a tab that has no Claude session yet: pick a folder, launch Claude, jump back
 // into a recent folder, and a setup card when Claude Code isn't installed.
 
+import { accountsOn, fillAccountSelect, chosenAccount, accountName, openAccounts } from './accounts.js';
+
 const h = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -69,11 +71,20 @@ export function welcomeEl(view) {
   const path = h('span', 'wl-path', view.tilde(view.cwd) || '…');
   path.title = view.cwd;
   where.append(h('span', null, '📁'), path);
+  // Which Claude login a session launched from here runs under (shown once a second account exists).
+  if (accountsOn()) {
+    const pick = h('label', 'wl-account', 'Account ');
+    const sel = h('select');
+    fillAccountSelect(sel);
+    pick.append(sel);
+    where.append(pick);
+  }
+  const account = () => (accountsOn() ? { account: chosenAccount() } : {});
   root.append(where);
 
   const main = h('div', 'wl-row');
   main.append(
-    btn(missing ? '' : 'primary', '✳ Launch Claude', 'runs claude here', () => act({ type: 'launch', kind: 'new', agent: 'claude' })),
+    btn(missing ? '' : 'primary', '✳ Launch Claude', 'runs claude here', () => act({ type: 'launch', kind: 'new', agent: 'claude', ...account() })),
     ...(info?.antigravity ? [btn('', '◆ Launch Antigravity', 'runs agy here', () => act({ type: 'launch', kind: 'new', agent: 'agy' }))] : []),
     ...(info?.codex ? [btn('', '⬡ Launch Codex', 'runs codex here (beta)', () => act({ type: 'launch', kind: 'new', agent: 'codex' }))] : []),
     btn('', 'Choose folder…', 'runs cd for you', () => view.send({ type: 'choose-folder' })),
@@ -114,7 +125,7 @@ export function welcomeEl(view) {
       const name = h('b', null, r.cwd.split(/[\\/]/).filter(Boolean).pop() || r.cwd);
       const go = h('button', 'wl-go', '✳ Launch');
       go.title = 'Go there and start Claude';
-      go.addEventListener('click', (e) => { e.stopPropagation(); act({ type: 'cd', dir: r.cwd, launch: true }); });
+      go.addEventListener('click', (e) => { e.stopPropagation(); act({ type: 'cd', dir: r.cwd, launch: true, ...account() }); });
       row.append(name, h('span', 'wl-rpath', view.tilde(r.cwd)), h('span', 'wl-ago', ago(r.at)), go);
       row.addEventListener('click', () => act({ type: 'cd', dir: r.cwd }));
       box.append(row);
@@ -148,7 +159,8 @@ export function welcomeEl(view) {
       row.title = `${p.open ? 'Open in a tab: go to it' : 'Resume in this tab'}\n${p.title}\n${p.cwd}`;
       row.append(h('b', 'wl-stitle', p.title), h('span', 'wl-rpath' + (sub ? ' wl-titles' : ''), sub || p.cwd.split(/[\\/]/).filter(Boolean).pop() || p.cwd),
         h('span', 'wl-ago', p.open ? 'open' : ago(p.at)));
-      row.addEventListener('click', () => act({ type: 'resume-session', id: p.id, dir: p.cwd }));
+      if (p.configDir) row.title += `\nAccount: ${accountName(p.configDir)}`;
+      row.addEventListener('click', () => act({ type: 'resume-session', id: p.id, dir: p.cwd, configDir: p.configDir ?? '' }));
       return row;
     };
     if (find.busy) box.append(h('div', 'wl-note', 'Looking through your sessions…'));
@@ -164,6 +176,10 @@ export function welcomeEl(view) {
   const foot = h('div', 'wl-foot');
   const k = document.documentElement.dataset.os === 'win' ? 'Ctrl+Shift+' : '⌘';
   foot.append(h('span', null, `${k}T new tab`), h('span', null, `${k}\\ split view`), h('span', null, `${k}I inbox`));
+  const acc = h('button', 'wl-link', 'Accounts…');
+  acc.title = 'Use more than one Claude login: add an account, and pick one per tab or let Auto spread sessions across them.';
+  acc.addEventListener('click', () => openAccounts());
+  foot.append(acc);
   if (info?.claude?.version) foot.append(h('span', 'wl-ver', `Claude Code ${info.claude.version.replace(/\s*\(Claude Code\)/, '')}`));
   root.append(foot);
   return root;

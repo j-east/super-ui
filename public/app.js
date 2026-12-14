@@ -8,6 +8,7 @@ import { Pane } from './pane.js';
 import { initInbox } from './inbox.js';
 import { initRegistrar } from './registrar.js';
 import { initLater } from './later.js';
+import { initAccounts, setAccounts, accountError, openAccounts, accountsOn, fillAccountSelect } from './accounts.js';
 
 const $ = (id) => document.getElementById(id);
 // Hosted by the native app? (WKWebView script bridge) Otherwise a plain browser window.
@@ -553,6 +554,7 @@ laneDlg.innerHTML = `
     <div class="ln-row">
       <label>Agent <select class="ln-agent"></select></label>
       <label class="ln-model-l">Model <select class="ln-model-sel"></select><input class="ln-model" maxlength="80" spellcheck="false" autocapitalize="off" placeholder="model name" hidden></label>
+      <label class="ln-account-l" hidden>Account <select class="ln-account"></select></label>
     </div>
     <label class="ln-pure-l" title="Nothing on top of the agent: none of the skills, plugins, MCP servers, hooks or instruction files on this computer are loaded, and this app adds nothing either (no charter, no preamble). Claude also starts without CLAUDE.md and without this app's own tools; Codex keeps its few built-in skills. Leave the task empty to open it and drive it yourself."><input type="checkbox" class="ln-pure"> Pure: nothing on top, no skills, plugins, MCP servers or instructions</label>
     <div class="ln-row">
@@ -593,6 +595,7 @@ function openLaneForm(v) {
   sel.onchange = () => {
     const name = sel.selectedOptions[0].text.slice(2);
     q('.ln-pure-l').hidden = sel.value === 'agy'; // Antigravity has no pure start
+    q('.ln-account-l').hidden = !accountsOn() || sel.value !== 'claude'; // accounts are Claude logins
     fillLaneModels();
     const pure = sel.value !== 'agy' && q('.ln-pure').checked;
     q('.ln-prompt').placeholder = pure ? 'Optional for a pure session: leave it empty to open the agent and drive it yourself.' : 'The task, written as you would say it to a fresh session: it has none of this conversation.';
@@ -603,6 +606,8 @@ function openLaneForm(v) {
   q('.ln-pure').onchange = sel.onchange;
   sel.onchange();
   q('.ln-model-sel').onchange = () => { const other = q('.ln-model-sel').value === '\u0000other'; q('.ln-model').hidden = !other; if (other) q('.ln-model').focus(); };
+  fillAccountSelect(q('.ln-account'));
+  send({ type: 'accounts-get' }); // open tabs and limits per account, as they are now
   send({ type: 'lane-models' }); // the list is read fresh each time the form opens
   if (!laneDlg.open) laneDlg.showModal();
   q('.ln-prompt').focus();
@@ -622,7 +627,7 @@ function openLaneForm(v) {
     const model = q('.ln-model-sel').value === '\u0000other' ? q('.ln-model').value.trim() : q('.ln-model-sel').value;
     if (model && !/^[\w.:/\-[\]]{1,80}$/.test(model)) { toast('A model name has letters, digits and . _ : / - only.'); q('.ln-model').focus(); return; }
     try { localStorage.setItem('laneAgent', agent); } catch { /* private mode */ }
-    send({ type: 'new-lane', tab: laneDlg.dataset.tab, lane, charter: q('.ln-charter').value.trim(), prompt, agent, model, pure });
+    send({ type: 'new-lane', tab: laneDlg.dataset.tab, lane, charter: q('.ln-charter').value.trim(), prompt, agent, model, pure, ...(agent === 'claude' && accountsOn() ? { account: q('.ln-account').value } : {}) });
     close();
   };
   q('.ln-go').onclick = go;
@@ -1043,6 +1048,7 @@ window.cp = {
   /** ⌘Z: bring back the tab you last closed. False while you're typing in a text field (then it's a normal undo). */
   undo: () => { if (typingInField()) return false; send({ type: 'reopen-tab' }); return true; },
   saveWorkspace: () => saveWorkspace(),
+  openAccounts: () => openAccounts(),
   openWorkspaceMenu: () => openWsMenu(),
   /** Type text into the active tab as a paste (bracketed if the program asked for it). */
   /** Move a tab into another window (called by the native app after a drag-out). */
@@ -1095,6 +1101,7 @@ document.addEventListener('mouseup', (e) => {
 // ---------- socket ----------
 let ws;
 function send(m) { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); }
+initAccounts(send, () => { renderTabs(); for (const v of views.values()) v.refreshEmpty(); });
 
 // ---------- the Steward: a panel on the right, not a tab ----------
 // It is a session like the others underneath, but it is about the workspace, so it sits beside the
@@ -1219,6 +1226,8 @@ function onMessage(m) {
   if (m.type === 'workspaces') { workspaces.setList(m.list); setWelcomeWorkspaces(m.list); for (const v of views.values()) v.refreshEmpty(); return; }
   if (m.type === 'inbox') { inbox.setItems(m.items); return; }
   if (m.type === 'lane-models') { laneModels = m.models ?? laneModels; if (laneDlg.open) fillLaneModels(); return; }
+  if (m.type === 'accounts') { setAccounts(m); if (laneDlg.open) { fillAccountSelect(laneDlg.querySelector('.ln-account')); laneDlg.querySelector('.ln-account-l').hidden = !accountsOn() || laneDlg.querySelector('.ln-agent').value !== 'claude'; } return; }
+  if (m.type === 'account-error') { accountError(m.text); return; }
   if (m.type === 'later') { later.setItems(m.items, m.scheduling); return; }
   if (m.type === 'cleanup') { later.setRows(m.rows); return; }
   if (m.type === 'registrar') { registrar.setState(m); return; }
@@ -1252,6 +1261,7 @@ function onMessage(m) {
     const v = new TabView(m.tab, { send, theme: theme.term, home, screen: m.screen, pane: m.role === 'steward' ? dockPane : focused });
     views.set(m.tab, v);
     v.group = m.group ?? m.tab; v.lane = m.lane ?? ''; v.role = m.role ?? ''; v.by = m.by ?? '';
+    v.configDir = m.configDir ?? '';
     v.setMode(m.mode, m.cwd, m.agent, m.linked);
     v.reset(m.entries);
     v.setQueue(m.queue ?? []);
@@ -1268,6 +1278,7 @@ function onMessage(m) {
   }
   const v = views.get(m.tab);
   if (!v) return;
+  if (m.type === 'mode') v.configDir = m.configDir ?? ''; // the account it runs under ('' is the main one)
   switch (m.type) {
     case 'output': v.term.write(m.data); return;
     case 'composer-sent': v.input.value = ''; v.sizeComposer(); return;

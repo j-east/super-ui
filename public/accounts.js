@@ -1,0 +1,118 @@
+// Accounts: several Claude logins side by side. An account is a name and a Claude Code configuration
+// directory (see src/accounts.ts on the server). This file holds the list as the server last sent it,
+// the Account picker used by the New lane form and the start screen, and the Accounts dialog.
+
+let state = { on: false, list: [] };
+let send = () => {};
+let changed = () => {};
+let renaming = null; // configDir of the row being renamed
+
+const h = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+const ago = (at) => { const m = Math.max(0, Math.round((Date.now() - at) / 60000)); return m < 1 ? 'just now' : `${m} min ago`; };
+
+/** Whether any account besides the main one exists. When not, no picker and no mark shows anywhere. */
+export const accountsOn = () => !!state.on;
+export const accountList = () => state.list;
+/** An account's name from the directory a tab carries ('' is the main account). */
+export const accountName = (configDir) => state.list.find((a) => a.configDir === (configDir || ''))?.name
+  ?? (configDir ? String(configDir).split(/[\\/]/).filter(Boolean).pop() : '');
+/** Is this the account new tabs start under? Tabs on any other one get a mark. */
+export const isDefaultAccount = (configDir) => (state.list.find((a) => a.isDefault)?.configDir ?? '') === (configDir || '');
+export const accountLimit = (configDir) => state.list.find((a) => a.configDir === (configDir || ''))?.limit ?? null;
+
+/** The picker's last choice: 'auto', or an account's directory. */
+export function chosenAccount() {
+  const v = localStorage.getItem('account');
+  return v !== null && state.list.some((a) => a.configDir === v) ? v : 'auto';
+}
+/** Fill a <select> with "Auto" and each account, keeping the last choice. */
+export function fillAccountSelect(sel) {
+  const note = (a) => (a.limit ? ` (limit hit ${ago(a.limit.at)})` : !a.loggedIn ? ' (not logged in yet)' : '');
+  sel.replaceChildren(new Option('Auto', 'auto'), ...state.list.map((a) => new Option(a.name + note(a), a.configDir)));
+  sel.value = chosenAccount();
+  sel.title = 'Which Claude login the session runs under. Auto picks the account with the most room: the fewest open sessions, and no usage limit hit in the last hour.';
+  sel.onchange = () => { try { localStorage.setItem('account', sel.value); } catch { /* private mode */ } };
+}
+
+const dlg = document.createElement('dialog');
+dlg.className = 'ws-dialog cu-dialog ac-dialog';
+dlg.innerHTML = `
+  <header><h2>Accounts</h2><button class="ws-x" title="Close (Esc)">×</button></header>
+  <section class="cu-body">
+    <p class="ws-muted">Each account is a separate Claude login with its own usage limits. A tab runs under one account; "Auto" gives a new session to the account with the most room.</p>
+    <div class="ac-list"></div>
+    <form class="ac-add">
+      <input class="ac-name" maxlength="30" spellcheck="false" autocapitalize="off" placeholder="Name for a new account, for example work">
+      <button class="primary" type="submit">Add account</button>
+    </form>
+    <p class="ac-error" hidden></p>
+    <p class="ws-muted">The first time Claude starts on a new account, it asks you to log in, in that tab. The app never logs in for you and never reads a login.</p>
+    <p class="ws-muted">An account is a folder of its own (Claude Code's CLAUDE_CONFIG_DIR), so it also has its own settings, plugins, MCP servers and session history; a new one starts empty. Removing an account only takes it off this list: its folder, login and sessions are left as they are.</p>
+  </section>`;
+document.body.append(dlg);
+dlg.querySelector('.ws-x').onclick = () => dlg.close();
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+dlg.querySelector('.ac-add').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = dlg.querySelector('.ac-name');
+  if (!input.value.trim()) { input.focus(); return; }
+  showError('');
+  send({ type: 'account-add', name: input.value.trim() });
+  input.value = '';
+});
+function showError(text) {
+  const p = dlg.querySelector('.ac-error');
+  p.textContent = text; p.hidden = !text;
+}
+
+function render() {
+  const box = dlg.querySelector('.ac-list');
+  box.replaceChildren(...state.list.map((a) => {
+    const row = h('div', 'ac-row');
+    const top = h('div', 'ac-top');
+    if (renaming === a.configDir) {
+      const input = h('input', 'ac-rename');
+      input.value = a.name; input.maxLength = 30; input.spellcheck = false;
+      const done = (save) => { const name = input.value.trim(); renaming = null; if (save && name && name !== a.name) send({ type: 'account-rename', configDir: a.configDir, name }); else render(); };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } });
+      input.addEventListener('blur', () => { if (renaming === a.configDir) done(true); });
+      top.append(input);
+      setTimeout(() => { input.focus(); input.select(); }, 0);
+    } else {
+      top.append(h('b', 'ac-n', a.name));
+      if (a.isDefault) top.append(h('span', 'ac-tag', 'default'));
+    }
+    const acts = h('span', 'ac-acts');
+    const act = (label, title, fn) => { const b = h('button', 'ac-act', label); b.type = 'button'; b.title = title; b.onclick = fn; acts.append(b); };
+    act('Rename', 'Change the name shown here. The folder stays where it is.', () => { renaming = a.configDir; render(); });
+    if (!a.isDefault) act('Make default', 'New tabs start under this account, and tabs on any other account carry its name as a mark.', () => send({ type: 'account-default', configDir: a.configDir }));
+    if (!a.main) act('Remove', 'Take it off this list. Its folder, login and sessions are not deleted.', () => send({ type: 'account-remove', configDir: a.configDir }));
+    top.append(acts);
+    const facts = [a.loggedIn ? 'logged in before' : 'not logged in yet', `${a.tabs} open tab${a.tabs === 1 ? '' : 's'}`];
+    const sub = h('div', 'ac-sub');
+    sub.append(h('code', null, a.dir), h('span', null, facts.join(' · ')));
+    row.append(top, sub);
+    if (a.limit) { const l = h('div', 'ac-limit', `Usage limit hit ${ago(a.limit.at)}: ${a.limit.text}`); row.append(l); }
+    return row;
+  }));
+}
+
+export function initAccounts(sendFn, onChange) { send = sendFn; changed = onChange ?? changed; }
+export function setAccounts(m) {
+  state = { on: !!m.on, list: Array.isArray(m.list) ? m.list : [] };
+  if (dlg.open) render();
+  changed();
+}
+export function accountError(text) { showError(String(text ?? '')); }
+export function openAccounts() {
+  renaming = null;
+  showError('');
+  send({ type: 'accounts-get' }); // tab counts and limits as they are now
+  render();
+  if (!dlg.open) dlg.showModal();
+}

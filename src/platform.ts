@@ -117,6 +117,14 @@ export function cdCommand(dir: string, then?: string): string {
   return `cd ${shq(dir)}` + (then ? ` && ${then}` : '');
 }
 
+/** "Set this variable in the tab's shell" (null: take it away), so what is started there afterwards has it. */
+export function envCommand(name: string, value: string | null): string {
+  if (WIN) return value === null ? `Remove-Item Env:${name} -ErrorAction SilentlyContinue` : `$env:${name} = '${value.replace(/'/g, "''")}'`;
+  return value === null ? `unset ${name}` : `export ${name}=${shq(value)}`;
+}
+/** Two commands on one line, the second only if the first worked. */
+export const andThen = (a: string, b: string) => (WIN ? `${a}; if ($?) { ${b} }` : `${a} && ${b}`);
+
 /** Keys that clear a half-typed line at the prompt: Ctrl+U in zsh/bash, Esc in PowerShell. */
 export const CLEAR_LINE = WIN ? '\x1b' : '\x15';
 

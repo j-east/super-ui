@@ -28,6 +28,9 @@ export function remoteKey(): string {
   if (typeof prefs.remoteKey !== 'string' || prefs.remoteKey.length < 32) { prefs.remoteKey = crypto.randomBytes(24).toString('base64url'); save(); }
   return prefs.remoteKey;
 }
+/** Any other stored value, by name (accounts.ts keeps its list here). */
+export const getPref = (key: string): unknown => (prefs as Record<string, unknown>)[key];
+export function setPref(key: string, value: unknown): void { (prefs as Record<string, unknown>)[key] = value; save(); }
 /** A release you chose not to hear about again (the update bar's "Skip this version"). */
 export const skipVersion = () => (typeof prefs.skipVersion === 'string' ? prefs.skipVersion : '');
 export function setSkipVersion(v: string): void { prefs.skipVersion = v.slice(0, 20); save(); }
