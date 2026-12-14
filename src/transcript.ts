@@ -198,16 +198,40 @@ export function parseLine(line: string): Entry[] {
  * retried) is not this: those lines carry other text and are not about the account's allowance.
  */
 const LIMIT_TEXT = /\b(?:hit your (?:[\w-]+ ){0,3}limit|(?:usage|spend|5-hour|weekly|session|opus|sonnet) limit reached|out of (?:extra usage|usage credits))/i;
-export function limitHit(line: string): { at: number; text: string } | null {
+/** An API error line of the log (top-level `isApiErrorMessage` and `error`, the sentence in message.content), or null. */
+function apiError(line: string): { error: string; at: number; text: string } | null {
   if (!line.includes('"isApiErrorMessage":true') && !line.includes('<synthetic>')) return null;
   let d: any;
   try { d = JSON.parse(line); } catch { return null; }
   if (d?.type !== 'assistant' || !(d.isApiErrorMessage === true || d.message?.model === '<synthetic>')) return null;
   const c = d.message?.content;
   const text = (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b: Block) => (b?.type === 'text' ? b.text ?? '' : '')).join(' ') : '').replace(/\s+/g, ' ').trim();
-  if (!LIMIT_TEXT.test(text) && !(d.error === 'rate_limit' && /limit/i.test(text))) return null;
   const at = Date.parse(String(d.timestamp ?? ''));
-  return { at: Number.isFinite(at) ? at : Date.now(), text: text.slice(0, 200) };
+  return { error: typeof d.error === 'string' ? d.error : '', at: Number.isFinite(at) ? at : Date.now(), text: text.slice(0, 200) };
+}
+/**
+ * The account's login has run out: `error` "authentication_failed", as in the one real line this was
+ * written from, "Login reached its time limit · Please run /login" (Claude Code's docs also name
+ * "Login expired"). It has the word "limit" in it and is not a usage limit: the account needs /login.
+ */
+const LOGIN_TEXT = /\bLogin (?:reached its time limit|expired)\b|\bPlease run \/login\b/i;
+export function loginExpired(line: string): { at: number; text: string } | null {
+  const e = apiError(line);
+  if (!e || !(e.error === 'authentication_failed' || LOGIN_TEXT.test(e.text))) return null;
+  return { at: e.at, text: e.text };
+}
+/** Not yet checked against a real line: the only real API error line to hand was a login one (see loginExpired). */
+export function limitHit(line: string): { at: number; text: string } | null {
+  const e = apiError(line);
+  if (!e || e.error === 'authentication_failed' || LOGIN_TEXT.test(e.text)) return null;
+  if (!LIMIT_TEXT.test(e.text) && !(e.error === 'rate_limit' && /limit/i.test(e.text))) return null;
+  return { at: e.at, text: e.text };
+}
+/** When a real reply from the model was written (an assistant line that is not an error of Claude Code's own), or 0. */
+function repliedAt(line: string): number {
+  if (!line.includes('"type":"assistant"') || line.includes('"isApiErrorMessage":true') || line.includes('<synthetic>')) return 0;
+  const at = Date.parse(line.match(/"timestamp":"([^"]+)"/)?.[1] ?? '');
+  return Number.isFinite(at) ? at : 0;
 }
 
 export interface FollowerEvents {
@@ -217,6 +241,10 @@ export interface FollowerEvents {
   queue?(items: string[]): void;
   /** The session was told it is at a usage limit (see limitHit). */
   limit?(hit: { at: number; text: string }): void;
+  /** Its account's login has run out (see loginExpired). */
+  login?(hit: { at: number; text: string }): void;
+  /** The model answered, at this time: the account is logged in. */
+  replied?(at: number): void;
 }
 
 /** Applies a queue-operation transcript line to the pending list. Returns true if it was one. */
@@ -303,7 +331,16 @@ export class TranscriptFollower {
     const lines = (this.partial + this.decoder.write(buf)).split('\n');
     this.partial = lines.pop() ?? '';
     if (this.skipFirstLine) { lines.shift(); this.skipFirstLine = false; } // started mid-line
-    if (this.ev.limit) for (const l of lines) { const hit = limitHit(l); if (hit) this.ev.limit(hit); }
+    if (this.ev.limit || this.ev.login) {
+      let replied = 0;
+      for (const l of lines) {
+        const out = loginExpired(l);
+        if (out) { this.ev.login?.(out); continue; }
+        const hit = limitHit(l);
+        if (hit) this.ev.limit?.(hit); else replied = repliedAt(l) || replied;
+      }
+      if (replied) this.ev.replied?.(replied);
+    }
     const before = visibleQueue(this.queue).join('\0');
     const fresh = lines.flatMap((l) => (applyQueueOp(l, this.queue) ? [] : this.parse(l))).filter((e) => {
       if (e.kind !== 'title') return true;

@@ -32,6 +32,8 @@ export interface AccountInfo extends Account {
   tabs: number;
   /** The last usage limit seen on it within the hour: when, and what Claude Code said. */
   limit: { at: number; text: string } | null;
+  /** Its login ran out and no session on it has answered since: when, and what Claude Code said. It needs /login. */
+  expired: { at: number; text: string } | null;
 }
 
 const MAIN_NAME = 'Main';
@@ -114,22 +116,47 @@ export function limitOf(configDir: string): { at: number; text: string } | null 
   return l && Date.now() - l.at < LIMIT_WINDOW ? l : null;
 }
 
+// ---------- logins that ran out, per account ----------
+// Kept until a session on the account gets an answer from the model again (you ran /login there), however long that takes.
+const expired = new Map<string, { at: number; text: string }>();
+{
+  const saved = getPref('accountLoginExpired');
+  if (saved && typeof saved === 'object') {
+    for (const [dir, v] of Object.entries(saved as Record<string, { at?: unknown; text?: unknown }>)) {
+      if (typeof v?.at === 'number') expired.set(dir, { at: v.at, text: String(v.text ?? '').slice(0, 200) });
+    }
+  }
+}
+/** A session on this account was told its login has run out. */
+export function noteLoginExpired(configDir: string, at: number, text: string): void {
+  if ((expired.get(configDir)?.at ?? 0) >= at) return;
+  expired.set(configDir, { at, text: text.replace(/\s+/g, ' ').trim().slice(0, 200) });
+  setPref('accountLoginExpired', Object.fromEntries(expired));
+}
+/** A session on this account got an answer: it is logged in again. */
+export function noteLoginBack(configDir: string): void {
+  if (expired.delete(configDir)) setPref('accountLoginExpired', Object.fromEntries(expired));
+}
+export const loginExpiredOf = (configDir: string) => expired.get(configDir) ?? null;
+
 /** The list as the Accounts dialog shows it. `open`: the directory ('' for main) of every open Claude tab. */
 export function accountList(open: string[]): AccountInfo[] {
   const def = defaultConfigDir();
   return accounts().map((a) => ({ ...a, dir: dirOf(a.configDir), main: !a.configDir, isDefault: a.configDir === def,
-    loggedIn: loggedIn(a.configDir), tabs: open.filter((d) => d === a.configDir).length, limit: limitOf(a.configDir) }));
+    loggedIn: loggedIn(a.configDir), tabs: open.filter((d) => d === a.configDir).length, limit: limitOf(a.configDir), expired: loginExpiredOf(a.configDir) }));
 }
 
 /**
  * "Auto": the account with the most headroom for a new session. Fewest open tabs wins, and a usage limit
  * seen in the last hour counts as much as ten open tabs. An account nobody has logged in to is not chosen
- * (its first start would ask for a login in the middle of something else) unless it is the only kind there is.
+ * (its first start would ask for a login in the middle of something else), and neither is one whose login
+ * has run out, until a session on it answers again; unless that is the only kind there is.
  * Ties go to the default account, then to list order. `not`: a directory to leave out (the one being left).
  */
 export function pickAccount(open: string[], not?: string): string {
   const list = accountList(open).filter((a) => a.configDir !== not);
-  const pool = list.some((a) => a.loggedIn) ? list.filter((a) => a.loggedIn) : list;
+  const ready = (a: AccountInfo) => a.loggedIn && !a.expired;
+  const pool = list.some(ready) ? list.filter(ready) : list.some((a) => a.loggedIn) ? list.filter((a) => a.loggedIn) : list;
   const score = (a: AccountInfo) => a.tabs + (a.limit ? 10 : 0);
   const best = pool.map((a, i) => ({ a, i, s: score(a) })).sort((x, y) => x.s - y.s || Number(y.a.isDefault) - Number(x.a.isDefault) || x.i - y.i)[0];
   return best?.a.configDir ?? defaultConfigDir();

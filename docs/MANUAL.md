@@ -207,6 +207,15 @@ time on that account (the Accounts list shows it for an hour). The tab gets a no
 of where the first one stands. The original conversation stays where it is and picks up again when its
 limit resets.
 
+Recognising a usage limit has not been checked against a real one yet: the wording is taken from Claude
+Code's own program text, and no real limit line was on hand to compare with. If a session stops at a limit
+and no note appears, that is the part to report.
+
+**When a login runs out.** A login can expire ("Login reached its time limit · Please run /login"). That
+is not a usage limit and is not counted as one. The tab gets a short note saying which account needs
+`/login`, the Accounts list shows **login expired** on it, and Auto leaves that account alone until a tab
+on it gets an answer from Claude again, which is how the app knows you logged back in.
+
 **Which tab is on which.** A tab that is not on the default account carries the account's name as a small
 mark, in the tab list and on the lane strip. **Make default** in the Accounts list chooses which account
 new tabs start under and which one goes unmarked.

@@ -313,6 +313,15 @@ nothing set; the rest are in `prefs.json` (`accounts`, `defaultAccount`, `mainAc
   your monthly spend limit", "Usage limit reached", "spend limit reached", each followed by
   " · resets <when>". When an update rewords them, that function is the place to fix.
   `limitSeen` (`server.ts`) records it per account (`noteLimit`) and sends the tab `account-limit`.
+  The line's shape (top-level `isApiErrorMessage: true` and `error`, the sentence in `message.content`)
+  is confirmed from a real log; the `rate_limit` value and the sentences are not, no real one was to hand.
+- A login that ran out is its own case: `loginExpired` matches `error` `authentication_failed` (the real
+  line: "Login reached its time limit · Please run /login") and `limitHit` refuses it. `loginSeen` marks
+  the account (`accountLoginExpired` in `prefs.json`, kept until cleared), the tab gets `account-login`,
+  and `pickAccount` leaves the account out. It is cleared when a tab on that account logs a real assistant
+  line dated after the expiry (`replied` in the follower, `login-back` from the tab).
+- Accounts are Claude logins only. Codex accounts would ride on `CODEX_HOME` (a directory per login, as
+  `CLAUDE_CONFIG_DIR` is here); that is not built and not tested.
 - `pickAccount` is Auto: open Claude tabs per account, plus ten for a limit in the last hour; accounts
   never logged in to are left out; ties go to the default account.
 - "Continue on" (`continueOn`) is Send to with Claude as the agent and another account. Moving the

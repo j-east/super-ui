@@ -13,7 +13,7 @@ import { projectRoot } from './registrar.js';
 import { Screen, type Bottom, type Dialog } from './screen.js';
 import { isOwnFolder, isTrusted, rememberTrust } from './prefs.js';
 import { cachedLabel, maybeLabel, type Label } from './labeler.js';
-import { startedUnder } from './accounts.js';
+import { startedUnder, loginExpiredOf } from './accounts.js';
 import { TranscriptFollower, projectDirFor, resumedSessionId, sessionIdForPid, findTranscript, type Entry } from './transcript.js';
 
 export type Emit = (msg: Record<string, unknown>) => void;
@@ -152,6 +152,9 @@ export class Tab {
           },
           queue: (items: string[]) => this.emit({ type: 'queue', items }),
           limit: (hit: { at: number; text: string }) => this.emit({ type: 'limit', ...hit }), // a usage limit on this tab's account
+          login: (hit: { at: number; text: string }) => this.emit({ type: 'login-expired', ...hit }), // its account needs /login
+          // Only said when it is news: the account was marked as needing a login, and this reply is later than that.
+          replied: (at: number) => { const out = loginExpiredOf(this.configDir); if (out && at > out.at) this.emit({ type: 'login-back' }); },
         };
         this.follower = this.agy ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.agy.locate, agyParser)
           : this.codex ? new TranscriptFollower('', p.startedAt - 3000, events, null, this.codex.locate, codexParser)

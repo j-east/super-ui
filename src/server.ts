@@ -36,7 +36,7 @@ import { findSessions } from './findsession.js';
 import { sessionText } from './steward.js';
 import { findTranscript, parseLine, projectDirFor, type Entry } from './transcript.js';
 import { DEFAULT_DIR, configDirs, accounts, accountList, hasAccounts, defaultConfigDir, knownConfigDir, pickAccount, addAccount, renameAccount, removeAccount, setDefaultAccount } from './accounts.js';
-import { accountName, limitOf, noteLimit, projectsDir } from './accounts.js';
+import { accountName, limitOf, noteLimit, projectsDir, loginExpiredOf, noteLoginExpired, noteLoginBack } from './accounts.js';
 import { getPref } from './prefs.js';
 import { addLater, digestLater, laterFor, takeLater, pruneOpen, renameLater, reviewTabs, wrapUp, wrapDone } from './later.js';
 import { saveWorkspace, loadWorkspace, listWorkspaces, deleteWorkspace, renameWorkspace, pruneClosedWindowSaves, pruneAutoWorkspaces, suspect, restoreVersion, acceptAsIs, SAFETY_NAME, type WorkspaceTab } from './workspaces.js';
@@ -114,6 +114,8 @@ function openTab(win: string, cwd: string, claudeArgs?: string[], lane?: { group
     if (msg.type === 'activity' && msg.busy === false) pokeRegistrar(); // a turn ended
     if (msg.type === 'attention' && tab.reportTo) laneStopped(tab, msg.reason === 'input');
     if (msg.type === 'limit') limitSeen(tab, Number(msg.at), String(msg.text ?? ''));
+    if (msg.type === 'login-expired') loginSeen(tab, Number(msg.at), String(msg.text ?? ''));
+    if (msg.type === 'login-back') { noteLoginBack(tab.configDir); sendAccounts(); }
     if (msg.type === 'mode' || msg.type === 'transcript-reset') scheduleAutosave(); // a session started or changed
   }, { ...recordToolEnv(id, port, lane?.lane, lane?.charter, role), ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) }); // an account other than the main one: its shell has the variable
   tab.configDir = configDir;
@@ -442,9 +444,19 @@ function limitSeen(tab: Tab, at: number, text: string): void {
   sendAccounts();
   if (Date.now() - at > 5 * 60_000) return;
   const other = hasAccounts() ? pickAccount(openDirs(), tab.configDir) : tab.configDir;
-  const free = other !== tab.configDir && !limitOf(other);
+  const free = other !== tab.configDir && !limitOf(other) && !loginExpiredOf(other);
   toWindow(tab.windowId, { type: 'account-limit', tab: tab.id, at, text, account: accountName(tab.configDir),
     ...(free ? { other, otherName: accountName(other), move: canMove() && !!tab.sessionId } : {}) });
+}
+/**
+ * A session's log says its account's login has run out. That goes on the account (Auto leaves it alone
+ * until a session there answers again) and the tab gets a note saying which account needs /login.
+ */
+function loginSeen(tab: Tab, at: number, text: string): void {
+  noteLoginExpired(tab.configDir, at, text);
+  sendAccounts();
+  if (Date.now() - at > 5 * 60_000 || loginExpiredOf(tab.configDir)?.at !== at) return; // read back from an old log, or logged in since
+  toWindow(tab.windowId, { type: 'account-login', tab: tab.id, at, text, account: accountName(tab.configDir) });
 }
 /** Carry on under another account: a new session beside this one, there, handed where this one stands. */
 function continueOn(tab: Tab, want: unknown): { tab?: Tab; error?: string } {

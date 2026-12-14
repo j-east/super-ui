@@ -33,9 +33,23 @@ export function accountMark(v) {
   if (!state.on || v.agent !== 'claude' || isDefaultAccount(v.configDir)) return [];
   const name = accountName(v.configDir);
   const limit = accountLimit(v.configDir);
-  const m = h('span', 'acct-mark' + (limit ? ' limited' : ''), name);
-  m.title = `Runs under the "${name}" account` + (limit ? `, which hit a usage limit ${ago(limit.at)}` : '');
+  const out = state.list.find((a) => a.configDir === (v.configDir || ''))?.expired;
+  const m = h('span', 'acct-mark' + (limit || out ? ' limited' : ''), name);
+  m.title = `Runs under the "${name}" account` + (out ? ', which needs /login' : limit ? `, which hit a usage limit ${ago(limit.at)}` : '');
   return [m];
+}
+
+/** The note a tab shows when its account's login has run out: which account, and what to do. `m`: the server's account-login message. */
+export function loginNote(m) {
+  const box = h('div', 'msg note acct-limit acct-login');
+  box.append(h('div', null, state.on ? `The "${m.account}" account needs a login: ${m.text}` : `Claude Code needs a login: ${m.text}`),
+    h('div', 'acct-limit-sub', state.on ? `Run /login in this tab to sign in to "${m.account}" again. Until then, Auto leaves that account alone.` : 'Run /login in this tab to sign in again.'));
+  const row = h('div', 'acct-limit-row');
+  const no = h('button', 'ac-act', 'Dismiss');
+  no.onclick = () => box.remove();
+  row.append(no);
+  box.append(row);
+  return box;
 }
 
 /**
@@ -74,7 +88,7 @@ export function chosenAccount() {
 }
 /** Fill a <select> with "Auto" and each account, keeping the last choice. */
 export function fillAccountSelect(sel) {
-  const note = (a) => (a.limit ? ` (limit hit ${ago(a.limit.at)})` : !a.loggedIn ? ' (not logged in yet)' : '');
+  const note = (a) => (a.expired ? ' (needs /login)' : a.limit ? ` (limit hit ${ago(a.limit.at)})` : !a.loggedIn ? ' (not logged in yet)' : '');
   sel.replaceChildren(new Option('Auto', 'auto'), ...state.list.map((a) => new Option(a.name + note(a), a.configDir)));
   sel.value = chosenAccount();
   sel.title = 'Which Claude login the session runs under. Auto picks the account with the most room: the fewest open sessions, and no usage limit hit in the last hour.';
@@ -135,10 +149,11 @@ function render() {
     if (!a.isDefault) act('Make default', 'New tabs start under this account, and tabs on any other account carry its name as a mark.', () => send({ type: 'account-default', configDir: a.configDir }));
     if (!a.main) act('Remove', 'Take it off this list. Its folder, login and sessions are not deleted.', () => send({ type: 'account-remove', configDir: a.configDir }));
     top.append(acts);
-    const facts = [a.loggedIn ? 'logged in before' : 'not logged in yet', `${a.tabs} open tab${a.tabs === 1 ? '' : 's'}`];
+    const facts = [a.expired ? 'login expired' : a.loggedIn ? 'logged in before' : 'not logged in yet', `${a.tabs} open tab${a.tabs === 1 ? '' : 's'}`];
     const sub = h('div', 'ac-sub');
     sub.append(h('code', null, a.dir), h('span', null, facts.join(' · ')));
     row.append(top, sub);
+    if (a.expired) row.append(h('div', 'ac-limit', `Login expired: ${a.expired.text}. Run /login in a tab on this account; Auto skips it until then.`));
     if (a.limit) { const l = h('div', 'ac-limit', `Usage limit hit ${ago(a.limit.at)}: ${a.limit.text}`); row.append(l); }
     return row;
   }));
