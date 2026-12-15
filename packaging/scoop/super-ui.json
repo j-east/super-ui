@@ -1,12 +1,12 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Run Claude Code, Antigravity and Codex sessions side by side in one window",
   "homepage": "https://github.com/j-east/super-ui",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/j-east/super-ui/releases/download/v0.7.0/Super-UI-0.7.0-win-x64.zip",
-      "hash": "d1f507ca3b5d9863bb0144800db31b38092700ba60a287f46032d655dd635deb"
+      "url": "https://github.com/j-east/super-ui/releases/download/v0.8.0/Super-UI-0.8.0-win-x64.zip",
+      "hash": "6b3600adb1c4e34fed4d5a9e73d67ea14daac6bb1a14f332ccf42d1eb8534e43"
     }
   },
   "shortcuts": [

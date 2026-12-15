@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: j-east.SuperUI
+PackageVersion: 0.8.0
+PackageLocale: en-US
+Publisher: j-east
+PublisherUrl: https://github.com/j-east
+PublisherSupportUrl: https://github.com/j-east/super-ui/issues
+PackageName: Super UI
+PackageUrl: https://github.com/j-east/super-ui
+License: AGPL-3.0-only
+LicenseUrl: https://github.com/j-east/super-ui/blob/main/LICENSE
+ShortDescription: Run Claude Code, Antigravity and Codex sessions side by side in one window
+Description: Super UI is a desktop app that runs your Claude Code, Antigravity and Codex sessions side by side in one window, with a rendered transcript above each live terminal, lanes for sub-tasks, and an observer that keeps a record of what every session decided.
+Moniker: super-ui
+Tags:
+- claude-code
+- antigravity
+- codex
+- terminal
+- ai
+ReleaseNotesUrl: https://github.com/j-east/super-ui/releases/tag/v0.8.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
