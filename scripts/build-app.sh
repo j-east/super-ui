@@ -62,7 +62,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSArchitecturePriority</key><array><string>$ARCH</string></array>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Claude Code uses the microphone for voice dictation when you turn it on in a session. This app itself never records.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Dictation in the text box (hold Space or click the microphone) records your voice and turns it into text on this computer. Claude Code also uses the microphone for its own voice dictation when you turn that on in a session.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST

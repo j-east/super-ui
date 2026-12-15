@@ -10,6 +10,18 @@ click to place the cursor, select and edit as anywhere else, Shift+Enter for a n
 It is the same box for Claude and for Antigravity. Type `/` or press the up arrow in an empty box and you
 are in the agent's own input line, with its menus and history. The **✎ Text box** switch turns it off.
 
+If the agent's own line already has text in it, clicking **✎ Text box** moves that text into the text box.
+When it cannot (a `/` command, a collapsed paste, an open question), a note says why.
+
+**Dictate.** Hold Space in the text box and talk; your words appear at the cursor as you speak, and are
+tidied once more when you let go. Or click the microphone beside the box, speak, and click it again. Esc
+throws a recording away. Your voice is turned into text on your own computer by
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) and goes nowhere else, so it works the same for every
+agent. Install it once (`brew install whisper-cpp`, or `scoop install whisper-cpp` on Windows); the first
+time you dictate, the app downloads the speech model (142 MB). To use another model, set `"whisperModel"` in
+`prefs.json` in the app's data folder to one of whisper.cpp's names (`small.en`, `small`, `large-v3-turbo`)
+or to the path of a model file. Models without `.en` work out the language themselves.
+
 **Tabs that name themselves.** No more wall of tabs called `claude`. Each session writes its own label,
 like "Pricing page redesign" or "Fix login bug", and keeps it current as the work moves on. They sit in a
 tidy list down the left side, with a colored dot that tells you who's working, who's done, and who needs you.

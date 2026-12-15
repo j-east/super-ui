@@ -6,6 +6,7 @@ import { PtySession } from './session.js';
 import { spawn } from 'node:child_process';
 import { WIN, CLEAR_LINE, shellCommand } from './platform.js';
 import { ProcWatch, type AgentKind } from './procwatch.js';
+import { AGENTS } from './agents.js';
 import { AgyLocator, agyParser, agyIdOf } from './agy.js';
 import { CodexLocator, codexParser, codexIdOf } from './codex.js';
 import { agyConnected, agyRefresh } from './agyplugin.js';
@@ -381,6 +382,25 @@ export class Tab {
     this.input(this.screen.bracketed ? `\x1b[200~${body.replace(/\n/g, '\r')}\x1b[201~` : body.replace(/\n+/g, ' '));
     // Enter after the agent has taken the paste in (a long one takes it a moment).
     setTimeout(() => { if (!this.disposed && this.watch.current()) this.input('\r'); }, 250 + Math.min(500, body.length / 10));
+  }
+  /**
+   * Move what is typed in the agent's own input box into the app's text box: read it off the screen, then
+   * rub it out there (to the end of the line, then backspaces). `text`: what was taken. `why`: it was left
+   * alone, and the reason in words for the person who asked.
+   */
+  takeBox(): { text: string } | { why: string } {
+    const name = AGENTS[this.agent].name;
+    if (!this.watch.current()) return { why: 'No agent is running in this tab.' };
+    if (this.dialog) return { why: `${name} is asking a question. Answer it first; the text box comes back after.` };
+    const text = this.screen.boxText();
+    const later = `The text box comes back when ${name}'s own box is empty.`;
+    if (text === null) return { why: `${name} is showing something other than its input box. ${later}` };
+    if (!text.trim()) return { why: `${name}'s box does not read as empty, but there is no text in it to move. ${later}` };
+    if (/^\s*[\/!]/.test(text)) return { why: `${name}'s box holds a command, which only its own box can run. ${later}` };
+    if (/\[(pasted|image)\b/i.test(text)) return { why: `${name}'s box holds a paste or a picture, which cannot be read back off the screen. Send it or clear it there. ${later}` };
+    if (text.length > 4000) return { why: `There is too much in ${name}'s box to move safely. ${later}` };
+    this.input('\x05' + '\x7f'.repeat(text.length + 4));
+    return { text };
   }
   /** Like draft, but line breaks stay line breaks where the agent takes pastes. Not sent. */
   paste(text: string): void {

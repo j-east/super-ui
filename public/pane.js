@@ -86,8 +86,13 @@ export class Pane {
     this.composeBtn.addEventListener('mousedown', (e) => e.stopPropagation());
     this.composeBtn.addEventListener('dblclick', (e) => e.stopPropagation());
     this.composeBtn.onclick = () => {
-      localStorage.setItem('composer', localStorage.getItem('composer') === '0' ? '1' : '0');
-      document.dispatchEvent(new Event('composer-pref'));
+      const on = localStorage.getItem('composer') !== '0';
+      // On, but the agent's own box has text in it, so the text box is not showing: a click asks for it, it does not turn it off.
+      if (!on || this.view?.composing || this.view?.mode !== 'claude') {
+        localStorage.setItem('composer', on ? '0' : '1');
+        document.dispatchEvent(new Event('composer-pref'));
+      }
+      if (localStorage.getItem('composer') !== '0') this.view?.takeBox();
     };
     this.onPref = () => { this.view?.updateComposer(); if (this.view) this.update(); };
     document.addEventListener('composer-pref', this.onPref);

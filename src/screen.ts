@@ -145,6 +145,33 @@ export class Screen {
     return out;
   }
 
+  private boxAt: { cut: number; low: number } | null = null; // rows of the input box's edges, as bottom() last found them
+
+  /**
+   * What is typed in the agent's input box, read off the screen, so the app's text box can take it over.
+   * A row that ran out of room is joined to the next with a space; a row that ended early is a line break.
+   * Null: no input box on screen. The screen cannot tell everything (a collapsed paste shows as a label,
+   * not its text), so the caller decides whether what comes back is safe to retype.
+   */
+  boxText(): string | null {
+    if (!this.bottom() || !this.boxAt) return null;
+    const { cut, low } = this.boxAt;
+    const rows: string[] = [];
+    for (let y = cut + 1; y < low; y++) rows.push(this.typed(y).replace(/[█▌▏\u2800-\u28ff]/g, '').replace(/\s+$/, ''));
+    while (rows.length && !rows[rows.length - 1]!.trim()) rows.pop();
+    let out = '';
+    rows.forEach((row, i) => {
+      const text = i ? row.trimStart() : row.replace(/^\s*[❯>›]\s?/, '');
+      if (i) {
+        const first = text.split(/\s/)[0] ?? '';
+        const wrapped = rows[i - 1]!.length + 1 + first.length > this.term.cols - 4; // the next word would not have fitted
+        out += wrapped && text ? ' ' : '\n';
+      }
+      out += text;
+    });
+    return out;
+  }
+
   /**
    * The part of the screen the transcript view doesn't already show: the agent's input box and footer, or
    * a whole choice dialog (its question and options). The app sizes the terminal pane to it.
@@ -155,6 +182,7 @@ export class Screen {
    * recognizable on screen.
    */
   bottom(): Bottom | null {
+    this.boxAt = null;
     const b = this.term.buffer.active;
     const rows = this.term.rows;
     const lines: string[] = [];
@@ -198,6 +226,7 @@ export class Screen {
       }
     }
     if (cut < 0) return null; // no recognizable box: leave the pane alone
+    this.boxAt = { cut, low };
     let text = '';
     for (let y = cut + 1; y < low; y++) text += this.typed(y);
     const empty = low - cut === 2 && !text.replace(/^\s*[❯>›]/, '').replace(/[█▌▏│\u2800-\u28ff]/g, '').trim();

@@ -9,9 +9,13 @@ import { DATA_DIR } from './platform.js';
 
 const FILE = path.join(DATA_DIR, 'prefs.json');
 export const DEFAULT_SCHEDULING = '30-minute blocks on weekdays during working hours, in the next free slots this week, on my main calendar.';
-let prefs: { scheduling?: string; trusted?: string[]; ownTrusted?: boolean; grokbotAgent?: string; phoneView?: boolean; remote?: boolean; remoteKey?: string; skipVersion?: string } = {};
+let prefs: { whisperCommand?: string; whisperModel?: string; scheduling?: string; trusted?: string[]; ownTrusted?: boolean; grokbotAgent?: string; phoneView?: boolean; remote?: boolean; remoteKey?: string; skipVersion?: string } = {};
 try { prefs = JSON.parse(fs.readFileSync(FILE, 'utf8')) ?? {}; } catch { /* first run */ }
 
+// Dictation (dictate.ts). "whisperCommand": the full path of the whisper.cpp program, if it is not where the app looks.
+// "whisperModel": one of whisper.cpp's model names (base.en, small.en, small, large-v3-turbo…) or the full path of a model file.
+export const whisperCommand = () => (typeof prefs.whisperCommand === 'string' ? prefs.whisperCommand.trim() : '');
+export const whisperModel = () => (typeof prefs.whisperModel === 'string' ? prefs.whisperModel.trim() : '');
 /** Which Grok Bot agent gets what you hand over ("grokbotAgent" in prefs.json, an id from a Grok Bot agent link). Empty: its main agent. */
 export const grokbotAgent = () => (typeof prefs.grokbotAgent === 'string' ? prefs.grokbotAgent.trim() : '');
 export const scheduling = () => (typeof prefs.scheduling === 'string' && prefs.scheduling.trim()) || DEFAULT_SCHEDULING;

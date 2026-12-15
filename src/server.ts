@@ -25,6 +25,7 @@ import { agyTranscript } from './agy.js';
 import { codexTranscript } from './codex.js';
 import { stopProcHelper, type AgentKind } from './procwatch.js';
 import { AGENTS, agentOf } from './agents.js';
+import { handleDictate } from './dictate.js';
 import { hasAgy, hasCodex } from './installed.js';
 import { agentModels } from './models.js';
 import { agyEntries } from './agy.js';
@@ -72,6 +73,7 @@ const VENDOR: Record<string, string> = {
   'hljs-light.css': '@highlightjs/cdn-assets/styles/github.min.css',
 };
 const TYPES: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png' };
+const IMAGES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.bmp': 'image/bmp', '.svg': 'image/svg+xml' };
 
 function staticFile(p: string): string | null {
   if (p === '/') return path.join(ROOT, 'public/index.html');
@@ -1177,6 +1179,26 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (url.pathname === '/api/dictate' && req.method === 'POST') {
+    // The text box's dictation: a recording in, its words out (dictate.ts). Nothing leaves this computer.
+    if (url.searchParams.get('t') !== token) { res.writeHead(403).end(); return; }
+    handleDictate(req, res, url.searchParams.has('check'), (text) => { for (const ws of clients.keys()) send(ws, { type: 'toast', text }); });
+    return;
+  }
+  if (url.pathname === '/api/image') {
+    // A picture a message points at (![](output/render.png)), shown in the transcript. Pictures only, by extension.
+    if (url.searchParams.get('t') !== token) { res.writeHead(403).end(); return; }
+    const t = tabs.get(url.searchParams.get('tab') ?? '');
+    const f = t ? filePath(t, url.searchParams.get('p') ?? '') : null;
+    const type = f ? IMAGES[path.extname(f).toLowerCase()] : undefined;
+    let size = -1;
+    try { const st = f && type ? fs.statSync(f) : null; if (st?.isFile()) size = st.size; } catch { /* gone */ }
+    if (!f || !type || size < 0) { res.writeHead(404).end(); return; }
+    // An SVG opened on its own could run script as this page; the policy stops that, an <img> never runs it anyway.
+    res.writeHead(200, { 'content-type': type, 'content-length': size, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
+    fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
+    return;
+  }
   const file = staticFile(url.pathname);
   if (!file || !fs.existsSync(file)) { res.writeHead(404).end(); return; }
   res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
@@ -1452,6 +1474,11 @@ server.on('upgrade', (req, sock, head) => {
       if (m.type === 'paths-check' && Array.isArray(m.paths)) {
         const found = m.paths.slice(0, 400).filter((p: unknown) => typeof p === 'string' && filePath(tab, p));
         if (found.length) send(ws, { type: 'paths-ok', tab: tab.id, paths: found });
+        return;
+      }
+      if (m.type === 'take-box') {
+        const r = tab.takeBox();
+        send(ws, 'text' in r ? { type: 'box-taken', tab: tab.id, text: r.text } : { type: 'toast', text: r.why });
         return;
       }
       if (m.type === 'show-file' && typeof m.path === 'string') {

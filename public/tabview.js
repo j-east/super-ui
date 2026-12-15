@@ -8,6 +8,12 @@ DOMPurify.addHook('afterSanitizeAttributes', (n) => { if (n.tagName === 'A') { n
 // Inline code that reads like a file path: "src/a.ts", "~/x/y", "notes.md:12". The server says which ones exist.
 const PATHISH = /^(?:~|\.{1,2})?\/?[\w.@+~()\[\] -]+(?:\/[\w.@+~()\[\] -]*)*(?::\d+(?::\d+)?)?$/;
 const pathish = (s) => s.length < 300 && PATHISH.test(s) && (s.includes('/') || (!s.includes(' ') && /\.[A-Za-z]\w{0,5}(?::\d+)*$/.test(s)));
+// A picture's address is held back until the tab knows where to load it from (see showImages).
+DOMPurify.addHook('beforeSanitizeAttributes', (n) => {
+  if (n.tagName !== 'IMG' || !n.hasAttribute('src')) return;
+  n.setAttribute('data-src', n.getAttribute('src')); n.removeAttribute('src'); n.removeAttribute('srcset');
+});
+const TOKEN = new URLSearchParams(location.search).get('t') ?? '';
 const md = (text) => DOMPurify.sanitize(marked.parse(text, { gfm: true }));
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -61,6 +67,7 @@ function copyable(pre) {
 }
 
 import { dialogCard } from './dialogcard.js';
+import { dictating, startDictation, stopDictation, toggleDictation } from './dictate.js';
 import { welcomeEl } from './welcome.js';
 
 export class TabView {
@@ -87,6 +94,26 @@ export class TabView {
       for (const p of paths) this.paths.set(p, false);
       this.send({ type: 'paths-check', paths });
     }, 80);
+  }
+  /**
+   * Pictures in a message. One on this computer loads through the server (by its path, as the tab's folder
+   * resolves it) and a click shows the file. One on the web is not fetched: it becomes a link to open.
+   */
+  showImages(n) {
+    for (const img of n.querySelectorAll('img[data-src]')) {
+      const src = img.dataset.src; delete img.dataset.src;
+      if (/^data:image\//i.test(src)) { img.src = src; continue; }
+      const link = (href, text) => { const a = el('a', null, text); a.href = href; a.target = '_blank'; a.rel = 'noopener'; img.replaceWith(a); };
+      if (/^[a-z][a-z0-9+.-]*:/i.test(src) && !/^file:/i.test(src)) { link(src, img.alt || src); continue; }
+      let p = src.replace(/^file:\/\//i, '').replace(/[?#].*$/, '');
+      try { p = decodeURIComponent(p); } catch { /* as written */ }
+      img.classList.add('shot'); img.loading = 'lazy'; img.title = p; img.dataset.path = p;
+      img.onerror = () => { const c = el('code', null, p); img.replaceWith(c); this.markPaths(c.parentNode ?? n); };
+      img.onload = () => { if (this.pinned) this.scrollToBottom(); };
+      const a = img.closest('a'); // a picture wrapped in a link to itself: the picture is the link
+      if (a && !/^[a-z][a-z0-9+.-]*:/i.test(a.getAttribute('href') ?? '')) a.replaceWith(img);
+      img.src = `/api/image?t=${TOKEN}&tab=${encodeURIComponent(this.id)}&p=${encodeURIComponent(p)}`;
+    }
   }
   pathsFound(found) {
     for (const p of found) this.paths?.set(p, true);
@@ -118,7 +145,7 @@ export class TabView {
       const x = e.target.closest?.('[data-path]');
       if (!x) return;
       if (x.tagName === 'A') e.preventDefault(); // a link to a file is not a page to open
-      else if (!x.classList.contains('path') || String(getSelection())) return;
+      else if (x.tagName !== 'IMG' && (!x.classList.contains('path') || String(getSelection()))) return;
       this.send({ type: 'show-file', path: x.dataset.path });
     });
     // Scrolling up unpins; reaching the bottom again re-pins. Only an upward move counts as leaving,
@@ -237,13 +264,24 @@ export class TabView {
     // The menu lives on the page itself: inside the terminal pane it is cut off at the pane's top edge.
     g.append(b);
     document.body.append(menu);
-    this.composerEl.append(t, g);
+    // Dictation (dictate.js): click to start and stop, or hold Space in the box.
+    const mic = this.micBtn = el('button', 'mic-btn');
+    mic.type = 'button';
+    mic.title = 'Dictate: click, speak, click again. Or hold Space in the text box and let go when you are done. Your voice is turned into text on this computer (whisper.cpp), not sent anywhere.';
+    mic.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="5.6" y="1.5" width="4.8" height="8" rx="2.4"/><path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2.1"/></svg>';
+    mic.addEventListener('mousedown', (e) => e.preventDefault()); // the cursor stays in the box
+    mic.addEventListener('click', () => { this.spaceHeld = false; void toggleDictation(this); });
+    this.composerEl.append(t, mic, g);
     // A message the app is holding for this tab (a lane's task, a hand-off) until its agent is up and asking nothing.
     this.pendingEl = el('div', 'pending-note');
     this.pendingEl.hidden = true;
     this.pane?.termEl.append(this.composerEl, this.pendingEl);
     t.addEventListener('input', () => this.sizeComposer());
     t.addEventListener('keydown', (e) => this.composerKey(e));
+    // Space let go (or the box left) ends a recording that holding Space began.
+    const release = () => { this.spaceAt = null; if (this.spaceHeld) { this.spaceHeld = false; void stopDictation(); } };
+    t.addEventListener('keyup', (e) => { if (e.key === ' ') release(); });
+    t.addEventListener('blur', release);
   }
 
   /** Give the keyboard to wherever typing goes right now: the text box if it is showing, else the terminal. */
@@ -271,7 +309,7 @@ export class TabView {
       this.composerEl.style.bottom = Math.round(4 + slack + this.snap.foot * cell) + 'px';
       this.composerEl.style.minHeight = Math.round((this.snap.rows - this.snap.foot) * cell) + 'px';
       // What the agent suggests in its own box (hidden under this one) shows here instead.
-      this.input.placeholder = this.snap.hint ? `${this.snap.hint}   (Tab to use it)` : `Message ${this.agentName}. Enter sends, Shift+Enter adds a line.`;
+      this.input.placeholder = this.dictateNote ? this.dictateNote : this.snap.hint ? `${this.snap.hint}   (Tab to use it)` : `Message ${this.agentName}. Enter sends, Shift+Enter adds a line.`;
     }
     if (on !== this.composing) {
       const had = document.activeElement;
@@ -306,6 +344,27 @@ export class TabView {
     this.holdTimer = setTimeout(() => { if (this.rawHold) { this.rawHold = false; this.updateComposer(); } }, 1500);
   }
 
+  /**
+   * The Text box button was clicked while the agent's own box has something in it, which keeps the text
+   * box away. Ask the server to move that text over; it answers with the text or with a note saying why not.
+   */
+  takeBox() {
+    if (this.composing || this.mode !== 'claude') return;
+    if (this.snap.empty && !this.dialog) { this.rawHold = false; this.updateComposer(); return; }
+    this.send({ type: 'take-box' });
+  }
+  /** The agent's box was read and is being rubbed out: its text goes in the text box. `failed`: called if the box never empties. */
+  boxTaken(text, failed) {
+    const t = this.input;
+    t.value = t.value ? `${text}\n${t.value}` : text;
+    this.sizeComposer();
+    clearTimeout(this.takeTimer);
+    this.takeTimer = setTimeout(() => {
+      if (this.composing) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); return; }
+      failed(); // something is left in the agent's box. The text stays here too: a copy too many beats a lost one
+    }, 2500);
+  }
+
   /** Put text into the text box at the cursor (a dropped file's path, a paste from the host). */
   insertText(text) {
     const t = this.input;
@@ -314,9 +373,41 @@ export class TabView {
     t.focus();
   }
 
+  /**
+   * Words from dictation, at the cursor, set off from what is before them. Called again and again while a
+   * recording runs: each call replaces what the last one wrote. `done`: the recording is over.
+   */
+  setSpoken(text, done) {
+    const t = this.input;
+    const s = this.spoken ??= { at: t.selectionStart, len: 0 };
+    const before = t.value.slice(0, s.at);
+    const put = text ? (before && !/\s$/.test(before) ? ' ' : '') + text : '';
+    if (put !== t.value.slice(s.at, s.at + s.len)) t.setRangeText(put, s.at, s.at + s.len, 'end');
+    s.len = put.length;
+    if (done) this.spoken = null;
+    this.sizeComposer();
+    t.scrollTop = t.scrollHeight;
+  }
+
   composerKey(e) {
     if (e.isComposing || e.metaKey) return;
     const t = this.input;
+    // Hold Space to dictate. A tap is a space as always; once the key starts repeating it is a hold: the
+    // space it typed is taken back and recording runs until the key is let go.
+    if (e.key === ' ' && !e.ctrlKey && !e.altKey) {
+      if (dictating(this)) { e.preventDefault(); return; }
+      if (!e.repeat) { this.spaceAt = t.selectionStart; this.spaceHeld = false; return; }
+      e.preventDefault();
+      if (this.spaceAt == null) return;
+      const at = this.spaceAt; this.spaceAt = null;
+      if (t.value[at] === ' ') t.setRangeText('', at, at + 1, 'end');
+      this.spaceHeld = true;
+      void startDictation(this);
+      return;
+    }
+    if (e.key === 'Escape' && dictating(this)) { e.preventDefault(); this.spaceHeld = false; void stopDictation(true); return; }
+    // Enter while words are still coming in ends the recording; it does not send half a sentence.
+    if (e.key === 'Enter' && !e.shiftKey && this.dictateNote) { e.preventDefault(); this.spaceHeld = false; void stopDictation(); return; }
     const empty = !t.value;
     const key = (data) => { if (data) this.send({ type: 'input', data }); e.preventDefault(); };
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
@@ -406,7 +497,7 @@ export class TabView {
     if (this.composing) this.updateComposer();
   }
 
-  dispose() { clearTimeout(this.hideTimer); clearTimeout(this.holdTimer); this.term.dispose(); this.logEl.remove(); this.jumpEl.remove(); this.host.remove(); this.composerEl.remove(); this.menuEl.remove(); }
+  dispose() { if (dictating(this)) void stopDictation(true); clearTimeout(this.takeTimer); clearTimeout(this.hideTimer); clearTimeout(this.holdTimer); this.term.dispose(); this.logEl.remove(); this.jumpEl.remove(); this.host.remove(); this.composerEl.remove(); this.menuEl.remove(); }
 
   // ---------- transcript ----------
   reset(entries) {
@@ -662,6 +753,7 @@ export class TabView {
         n.innerHTML = md(e.text);
         n.querySelectorAll('pre code').forEach(highlight);
         n.querySelectorAll('pre').forEach(copyable);
+        this.showImages(n);
         this.markPaths(n);
         return n;
       }

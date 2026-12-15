@@ -1058,11 +1058,12 @@ const openWsMenu = () => workspaces.open();
 $('ws-btn').onclick = () => openWsMenu();
 
 let toastTimer;
+document.addEventListener('app-toast', (e) => toast(e.detail));
 function toast(text) {
   const t = $('toast');
   t.textContent = text; t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2800);
+  toastTimer = setTimeout(() => { t.hidden = true; }, Math.max(2800, Math.min(9000, text.length * 55))); // long enough to read
 }
 
 // ---------- commands (also called by the native app's menus) ----------
@@ -1331,6 +1332,7 @@ function onMessage(m) {
   switch (m.type) {
     case 'output': v.term.write(m.data); return;
     case 'composer-sent': v.input.value = ''; v.sizeComposer(); return;
+    case 'box-taken': v.boxTaken(m.text, () => toast(`${v.agentName}'s own box did not empty. Your text is copied to the text box, which comes back when you clear what is left there.`)); return;
     case 'transcript-reset': v.reset(m.entries); renderTabs(); break;
     case 'transcript-append': v.append(m.entries); renderTabs(); break;
     case 'mode': v.setMode(m.mode, m.cwd, m.agent, m.linked); if (shown(v)) v.layout(); renderTabs(); break;

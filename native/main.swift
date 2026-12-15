@@ -231,6 +231,14 @@ final class PaneWindow: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationDe
     }
   }
 
+  // The page asks for the microphone for dictation in the text box. It is our own page, so macOS's own
+  // permission question (once, for the app) is the only one; without this WebKit asks again on every use.
+  func webView(_ w: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+               initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+               decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+    decisionHandler(origin.host == "127.0.0.1" && type == .microphone ? .grant : .deny)
+  }
+
   // JS confirm()/alert() need native sheets in WKWebView.
   func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
